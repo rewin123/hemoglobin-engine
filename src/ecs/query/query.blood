@@ -17,13 +17,13 @@ pub trait WriteQuery<T> {
 
 impl<T: Component + std.Storable, F: QueryRequst> ReadQuery<T> for Query<T, F> {
     fn each(q: Query<T, F>, world: World, visit: T -> ()) {
-        visit_one<T, F>(world) { mut value => visit(value) }
+        SystemQuery<T, F> { world }.each(visit)
     }
 }
 
 impl<T: Component + std.Storable, F: QueryRequst> WriteQuery<T> for Query<Mut<T>, F> {
     fn each(q: Query<Mut<T>, F>, mut world: World, visit: (mut T) -> ()) {
-        visit_one<T, F>(world, visit)
+        SystemQuery<Mut<T>, F> { world }.each(visit)
     }
 }
 
@@ -49,12 +49,6 @@ pub trait EntityQuery {
 
 impl<F: QueryRequst> EntityQuery for Query<Entity, F> {
     fn each(q: Query<Entity, F>, world: World, visit: Entity -> ()) {
-        let filter = prepare<F>(world)
-        for slot in 0..world.generations.len() {
-            let generation = world.generations[slot]
-            if generation % 2 == 0 && filter.matches(world, slot) {
-                visit(Entity { slot, generation })
-            }
-        }
+        SystemQuery<Entity, F> { world }.each(visit)
     }
 }

@@ -1,0 +1,27 @@
+namespace hb
+
+/// Run once, even when the query matches no entities. The system chooses when to iterate.
+pub fn World.run_system<P: SystemParam<R>, R>(mut w: World, system: P -> R) -> R from { system } {
+    SystemParam.run(Option<P>.None, mut w, system)
+}
+
+/// Bind a system's parameter for the duration of one call.
+pub trait SystemParam<R> {
+    fn run(marker: Option<Self>, mut world: World, system: Self -> R) -> R from { system }
+}
+
+impl<D, F: QueryRequst, R> SystemParam<R> for SystemQuery<D, F> {
+    fn run(marker: Option<SystemQuery<D, F>>, mut world: World, system: SystemQuery<D, F> -> R) -> R {
+        system(SystemQuery<D, F> { world })
+    }
+}
+
+impl<A, F: QueryRequst, B, G: QueryRequst, R>
+    SystemParam<R> for (SystemQuery<A, F>, SystemQuery<B, G>) {
+    fn run(
+        marker: Option<(SystemQuery<A, F>, SystemQuery<B, G>)>, mut world: World,
+        system: ((SystemQuery<A, F>, SystemQuery<B, G>)) -> R
+    ) -> R {
+        system((SystemQuery<A, F> { world }, SystemQuery<B, G> { world }))
+    }
+}

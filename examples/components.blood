@@ -9,6 +9,16 @@ pub struct Regen { pub amount: i64 }
 @derive(hb.Component, Copy)
 pub struct Frozen {}
 
+priv fn heal(heroes: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>) {
+    heroes.each { mut health, regen => health.hp += regen.amount }
+}
+
+priv fn total_health(visible: hb.SystemQuery<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>>) -> i64 {
+    let total: i64 = 0
+    visible.each { health => total += health.hp }
+    total
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let world = hb.World.new()
     defer hb.World.close(move world)
@@ -17,12 +27,8 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let _ = world.insert(hero, Regen { amount: 5 })
     let _ = world.spawn((Health { hp: 25 }, Regen { amount: 2 }, Frozen {}))
 
-    let heal = hb.Query<(hb.Mut<Health>, Regen), hb.Without<Frozen>> {}
-    heal.each(mut world) { mut health, regen => health.hp += regen.amount }
-
-    let visible = hb.Query<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>> {}
-    let total: i64 = 0
-    visible.each(world) { health => total += health.hp }
+    world.run_system(heal)
+    let total = world.run_system(total_health)
 
     let frozen: Vec<hb.Entity> = []
     hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }

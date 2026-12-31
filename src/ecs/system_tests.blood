@@ -1,0 +1,84 @@
+namespace hb
+
+priv fn regenerate(targets: SystemQuery<(Mut<Health>, Regen), Without<Label>>) -> u64 {
+    let count: u64 = 0
+    targets.each { mut h, r =>
+        h.hp += r.amount
+        count += 1
+    }
+    count
+}
+
+test "a system resolves its filtered query on every run in the current world" {
+    let w = World.new()
+    defer World.close(move w)
+    let other = World.new()
+    defer World.close(move other)
+    assert w.run_system(regenerate) == 0
+    let a = w.spawn((Health { hp: 1 }, Regen { amount: 3 }))
+    let b = w.spawn((Health { hp: 5 }, Regen { amount: 7 }, Label { text: "paused" }))
+    assert w.run_system(regenerate) == 1
+    assert w.get<Health>(a) == .Some(Health { hp: 4 })
+    assert w.get<Health>(b) == .Some(Health { hp: 5 })
+    assert w.remove<Regen>(a).is_some()
+    assert w.remove<Label>(b).is_some()
+    assert other.run_system(regenerate) == 0
+    assert w.run_system(regenerate) == 1
+    assert w.get<Health>(a) == .Some(Health { hp: 4 })
+    assert w.get<Health>(b) == .Some(Health { hp: 12 })
+}
+
+test "the system runs once even with no matches and controls iteration" {
+    let w = World.new()
+    defer World.close(move w)
+    let calls: u64 = 0
+    for _ in 0..3 {
+        w.run_system { (q: SystemQuery<Mut<Health>>) -> () =>
+            calls += 1
+            q.each { mut h => h.hp += 1 }
+            q.each { mut h => h.hp *= 2 }
+        }
+        let _ = w.spawn(Health { hp: 4 })
+    }
+    assert calls == 3
+    let total = w.run_system { (q: SystemQuery<Health>) -> i64 =>
+        let sum: i64 = 0
+        q.each { h => sum += h.hp }
+        sum
+    }
+    assert total == 22 + 10 + 4
+}
+
+priv fn spend_regen(
+    queries: (SystemQuery<(Health, Mut<Regen>)>, SystemQuery<(Mut<Health>, Mut<Regen>)>)
+) {
+    let (cap, apply) = queries
+    cap.each { h, mut r => r.amount = std.num.min(r.amount, 10 - h.hp) }
+    apply.each { mut h, mut r =>
+        h.hp += r.amount
+        r.amount = 0
+    }
+}
+
+priv fn check_regen(
+    queries: (SystemQuery<(Health, Regen)>, SystemQuery<Entity, With<Regen>>)
+) -> Vec<Entity> {
+    let (values, members) = queries
+    let result: Vec<Entity> = []
+    values.each { h, r =>
+        assert h.hp == 10
+        assert r.amount == 0
+        members.each { e => result.push(e) }
+    }
+    move result
+}
+
+test "system queries release pools between visits and allow nested membership checks" {
+    let w = World.new()
+    let hero = w.spawn((Health { hp: 9 }, Regen { amount: 3 }))
+    let _ = w.spawn(Health { hp: 5 })
+    w.run_system(spend_regen)
+    let ready = w.run_system(check_regen)
+    World.close(move w)
+    assert ready == [hero]
+}

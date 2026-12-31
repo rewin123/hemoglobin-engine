@@ -1,21 +1,30 @@
 namespace hb.measure
 
-/// Time the World API by default and the standalone two-column group with --group.
+/// Compare system dispatch, direct iteration and the standalone two-column group.
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     if std.os.args().contains("--group") { fixed_group()? }
-    else { dynamic_world()? }
+    else { dynamic_world(std.os.args().contains("--each"))? }
 }
 
 priv const COUNT: u64 = 1000000
 priv const SPEED: hb.Velocity = hb.Velocity { dx: 1, dy: 2 }
 
-priv fn dynamic_world() needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn move_one(mut pos: hb.Position, v: hb.Velocity) {
+    pos.x += v.dx
+    pos.y += v.dy
+}
+
+priv fn dynamic_world(direct: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let w = hb.World.new()
     let first = w.spawn((hb.Position { x: 0, y: 0 }, SPEED))
     for i in 1..COUNT {
         let _ = w.spawn((hb.Position { x: i.to_i64(), y: 0 }, SPEED))
     }
-    let samples = measure(mut w) { mut world => world.tick() }
+    let samples = if direct {
+        measure(mut w) { mut world => world.each<hb.Position, hb.Velocity>(move_one) }
+    } else {
+        measure(mut w) { mut world => world.run_system(hb.movement) }
+    }
     let result = w.position(first)
     hb.World.close(move w)
     let .Some(p) = result else { return }
@@ -30,12 +39,7 @@ priv fn fixed_group() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let e = g.spawn(hb.Position { x: i.to_i64(), y: 0 })
         let _ = g.set_secondary(e, SPEED)
     }
-    let samples = measure(mut g) { mut group =>
-        group.each { mut pos, v =>
-            pos.x += v.dx
-            pos.y += v.dy
-        }
-    }
+    let samples = measure(mut g) { mut group => group.each(move_one) }
     let .Some(p) = g.get(first) else { return }
     report(samples, p.x)?
     let _ = g.despawn(first)

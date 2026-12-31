@@ -16,25 +16,54 @@ blood run hb.example.main  # здоровье героя растёт с 80 до
 Во [втором примере](examples/components.blood) компоненты игры `Health`, `Regen`
 и `Frozen` объявлены с `@derive(hb.Component)`. Лечение пропускает замороженных героев.
 
+## Системы
+
+Передай функцию в `world.run_system`. По типу её параметра движок создаст
+запрос к текущему миру. В примере система читает `Regen` и меняет `Health`.
+
 ```blood
-let world = hb.World.new()
-defer hb.World.close(move world)
+priv fn heal(heroes: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>) {
+    heroes.each { mut health, regen => health.hp += regen.amount }
+}
 
-let hero = world.spawn((hb.Position { x: 0, y: 0 }, Health { hp: 80 }))
-let _ = world.insert(hero, Regen { amount: 5 })
-let _ = world.spawn((Health { hp: 25 }, Regen { amount: 2 }, Frozen {}))
+priv fn demo() -> Option<Health> {
+    let world = hb.World.new()
+    defer hb.World.close(move world)
 
-let heal = hb.Query<(hb.Mut<Health>, Regen), hb.Without<Frozen>> {}
-heal.each(mut world) { mut health, regen => health.hp += regen.amount }
+    let hero = world.spawn((Health { hp: 80 }, Regen { amount: 5 }))
+    let _ = world.spawn((Health { hp: 25 }, Regen { amount: 2 }, Frozen {}))
 
+    world.run_system(heal)
+    world.get<Health>(hero) // .Some(Health { hp: 85 })
+}
+```
+
+Каждый вызов запускает функцию один раз, даже в пустом мире. Система сама
+вызывает `each` для обхода сущностей. Результат функции можно сразу использовать,
+например `let total = world.run_system(total_health)`. Изменения видны следующей
+системе. Встроенное движение запускается через `world.run_system(hb.movement)`
+или привычный `world.tick()`.
+
+Встроенные варианты [SystemParam](src/ecs/system.blood) принимают один
+`SystemQuery<D, F>` или кортеж из двух таких запросов. Пример с двумя запросами
+есть в [тестах систем](src/ecs/system_tests.blood). Каждый `each` освобождает
+пулы при выходе, поэтому их можно последовательно использовать в обоих запросах.
+Сам `SystemQuery` действует только во время вызова. Для прямого обхода вне системы
+передай мир в `each` явно.
+
+```blood
 let frozen: Vec<hb.Entity> = []
 hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 ```
 
+Системы выполняются последовательно. Регистрации по `SystemId`, планировщика
+и очереди команд пока нет. Создавай и удаляй сущности между вызовами систем.
+
 ## Запросы
 
-В `Query<D, F>` первый параметр задаёт аргументы обработчика, второй отбирает
-сущности. Фильтр можно опустить. Внутри `namespace hb` префикс `hb.` не нужен.
+В `Query<D, F>` и `SystemQuery<D, F>` первый параметр задаёт аргументы обработчика,
+второй отбирает сущности. Фильтр можно опустить. Внутри `namespace hb` префикс
+`hb.` не нужен.
 
 | Запрос | Что получит обработчик |
 |---|---|
@@ -60,6 +89,7 @@ hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 | Где | Что здесь меняем |
 |---|---|
 | [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood) и [Bundle](src/ecs/bundle.blood) |
+| [src/ecs/system.blood](src/ecs/system.blood) | Запуск систем, параметры и [SystemQuery](src/ecs/query/system_query.blood) |
 | [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |
 | [src/ecs/storage](src/ecs/storage/) | Реестр типов, плотные массивы, разреженные индексы и отдельная фиксированная группа |
 | [src/systems](src/systems/) | Системы движка и их компоненты, начиная с [движения](src/systems/motion.blood) |

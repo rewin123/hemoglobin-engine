@@ -13,10 +13,13 @@ pub fn World.set_velocity(mut w: World, e: Entity, v: Velocity) -> bool { w.inse
 pub fn World.remove_velocity(mut w: World, e: Entity) -> bool { w.remove<Velocity>(e).is_some() }
 
 pub fn World.tick(mut w: World) {
-    w.each<Position, Velocity>(movement)
+    w.run_system(movement)
 }
 
-priv fn movement(mut pos: Position, v: Velocity) {
-    pos.x += v.dx
-    pos.y += v.dy
+/// Advance every moving entity by one simulation tick.
+pub fn movement(movers: SystemQuery<(Mut<Position>, Velocity)>) {
+    movers.each { mut pos, v =>
+        pos.x += v.dx
+        pos.y += v.dy
+    }
 }
