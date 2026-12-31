@@ -1,0 +1,110 @@
+namespace hb
+
+/// Handles belong to one world. Reusing a slot changes its generation.
+@derive(Copy, Eq, std.Hash)
+pub struct Entity { priv slot: u64, priv generation: u64 }
+
+priv const VACANT: u64 = std.u64.MAX
+
+@derive(Copy)
+priv struct Slot { row: u64, generation: u64 }
+
+/// A owns all rows. Rows [0, secondary.len()) also have B at the same index.
+/// The sparse index is shared by both columns. Dense order can change on edits.
+pub struct Group<A: Component + std.Storable, B: Component + std.Storable> {
+    priv slots: Vec<Slot> = []
+    priv free: Vec<u64> = []
+    priv dense: Vec<u64> = []
+    priv primary: Vec<A> = []
+    priv secondary: Vec<B> = []
+}
+
+pub fn Group.new<A: Component + std.Storable, B: Component + std.Storable>() -> Group<A, B> {
+    Group {}
+}
+
+priv fn locate<A: Component + std.Storable, B: Component + std.Storable>(g: Group<A, B>, e: Entity) -> Option<u64> {
+    if e.slot >= g.slots.len() { return .None }
+    let slot = g.slots[e.slot]
+    if slot.generation != e.generation || slot.row == VACANT { return .None }
+    .Some(slot.row)
+}
+
+pub fn Group.spawn<A: Component + std.Storable, B: Component + std.Storable>(mut g: Group<A, B>, move value: A) -> Entity {
+    let slot = g.free.try_pop() ?? g.slots.len()
+    if slot == g.slots.len() { g.slots.push(Slot { row: VACANT, generation: 0 }) }
+    g.slots[slot].row = g.dense.len()
+    g.dense.push(slot)
+    g.primary.push(move value)
+    Entity { slot, generation: g.slots[slot].generation }
+}
+
+priv fn swap_rows<A: Component + std.Storable, B: Component + std.Storable>(mut g: Group<A, B>, i: u64, j: u64) {
+    if i == j { return }
+    g.dense.swap(i, j)
+    g.primary.swap(i, j)
+    let a = g.dense[i]
+    let b = g.dense[j]
+    g.slots[a].row = i
+    g.slots[b].row = j
+}
+
+pub fn Group.get<A: Component + std.Storable, B: Component + std.Storable>(g: Group<A, B>, e: Entity) -> Option<view A> {
+    let .Some(i) = locate(g, e) else { return .None }
+    g.primary.get_view(i)
+}
+
+pub fn Group.get_secondary<A: Component + std.Storable, B: Component + std.Storable>(g: Group<A, B>, e: Entity) -> Option<view B> {
+    let .Some(i) = locate(g, e) else { return .None }
+    g.secondary.get_view(i)
+}
+
+/// Replace in place or move the primary row to the end of the paired prefix.
+pub fn Group.set_secondary<A: Component + std.Storable, B: Component + std.Storable>(mut g: Group<A, B>, e: Entity, move value: B) -> bool {
+    let .Some(i) = locate(g, e) else { return false }
+    let end = g.secondary.len()
+    if i < end { g.secondary[i] = move value }
+    else {
+        swap_rows(mut g, i, end)
+        g.secondary.push(move value)
+    }
+    true
+}
+
+// Return the primary row after the entity leaves the paired prefix.
+priv fn unpair<A: Component + std.Storable, B: Component + std.Storable>(mut g: Group<A, B>, i: u64) -> u64 {
+    let last = g.secondary.len() - 1
+    swap_rows(mut g, i, last)
+    g.secondary.swap(i, last)
+    g.secondary.truncate(last)
+    last
+}
+
+pub fn Group.remove_secondary<A: Component + std.Storable, B: Component + std.Storable>(mut g: Group<A, B>, e: Entity) -> bool {
+    let .Some(i) = locate(g, e) else { return false }
+    if i >= g.secondary.len() { return false }
+    let _ = unpair(mut g, i)
+    true
+}
+
+pub fn Group.despawn<A: Component + std.Storable, B: Component + std.Storable>(mut g: Group<A, B>, e: Entity) -> bool {
+    let .Some(i) = locate(g, e) else { return false }
+    let row = if i < g.secondary.len() { unpair(mut g, i) } else { i }
+    let last = g.dense.len() - 1
+    swap_rows(mut g, row, last)
+    g.primary.truncate(last)
+    g.dense.truncate(last)
+    g.slots[e.slot].row = VACANT
+    if e.generation < std.u64.MAX {
+        g.slots[e.slot].generation += 1
+        g.free.push(e.slot)
+    }
+    true
+}
+
+/// Iterate only matching entities. The callback may mutate the primary column.
+pub fn Group.each<A: Component + std.Storable, B: Component + std.Storable>(
+    mut g: Group<A, B>, f: (mut A, B) -> ()
+) {
+    for i in 0..g.secondary.len() { f(mut g.primary[i], g.secondary[i]) }
+}

@@ -1,0 +1,25 @@
+namespace hb.measure
+
+/// A separate entry point for timing the actual World API, outside the storage lab.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let w = hb.World.new()
+    let v = hb.Velocity { dx: 1, dy: 2 }
+    let first = w.spawn(hb.Position { x: 0, y: 0 })
+    let _ = w.set_velocity(first, v)
+    for i in 1..1000000 {
+        let e = w.spawn(hb.Position { x: i.to_i64(), y: 0 })
+        let _ = w.set_velocity(e, v)
+    }
+    for _ in 0..8 { w.tick() }
+    let samples = Vec.with_capacity<u64>(256)
+    let allocs = std.perf.heap_allocs()
+    for _ in 0..256 {
+        let start = std.perf.now_ns()
+        w.tick()
+        samples.push(std.perf.now_ns() - start)
+    }
+    let extra = std.perf.heap_allocs() - allocs
+    let .Some(p) = w.position(first) else { return }
+    std.sys.Stdio.write_out("ticks=${p.x} allocations=$extra\n")?
+    for ns in samples { std.sys.Stdio.write_out("$ns\n")? }
+}

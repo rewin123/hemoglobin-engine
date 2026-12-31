@@ -5,12 +5,16 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let ship = world.spawn(Position { x: 0, y: 0 })
     let beacon = world.spawn(Position { x: 10, y: 5 })
     let _ = world.set_velocity(ship, Velocity { dx: 2, dy: 1 })
+    if world.velocity(ship) is .Some(v) {
+        std.sys.Stdio.write_out("${v.component_name()} (${v.dx}, ${v.dy}) per tick\n")?
+    }
 
     for tick in 0..=5 {
         let .Some(a) = world.position(ship) else { return }
         let .Some(b) = world.position(beacon) else { return }
         std.sys.Stdio.write_out("tick $tick  ship (${a.x}, ${a.y})  beacon (${b.x}, ${b.y})\n")?
         if a == b {
+            let _ = world.remove_velocity(ship)
             let _ = world.despawn(beacon)
             std.sys.Stdio.write_out("Beacon collected.\n")?
             break
