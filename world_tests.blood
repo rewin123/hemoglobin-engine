@@ -1,0 +1,40 @@
+namespace hb
+
+test "movement skips entities without velocity" {
+    let world = World.new()
+    let start = Position { x: 1, y: 2 }
+    let ship = world.spawn(start)
+    let beacon = world.spawn(start)
+    assert world.set_velocity(ship, Velocity { dx: -3, dy: 1 })
+    world.tick()
+    world.tick()
+    assert world.position(ship) == .Some(Position { x: -5, y: 4 })
+    assert world.position(beacon) == .Some(start)
+}
+
+test "changing velocity replaces the previous component" {
+    let world = World.new()
+    let ship = world.spawn(Position { x: 0, y: 0 })
+    assert world.set_velocity(ship, Velocity { dx: 1, dy: 0 })
+    world.tick()
+    assert world.set_velocity(ship, Velocity { dx: 0, dy: 2 })
+    world.tick()
+    assert world.position(ship) == .Some(Position { x: 1, y: 2 })
+}
+
+test "removed handles cannot affect new entities" {
+    let world = World.new()
+    let start = Position { x: 0, y: 0 }
+    let old = world.spawn(start)
+    let velocity = Velocity { dx: 1, dy: 2 }
+    assert world.set_velocity(old, velocity)
+    assert world.despawn(old)
+    assert world.velocities.len() == 0
+    let new_entity = world.spawn(start)
+    assert old != new_entity
+    assert !world.despawn(old)
+    assert !world.set_velocity(old, velocity)
+    world.tick()
+    assert world.position(old).is_none()
+    assert world.position(new_entity) == .Some(start)
+}

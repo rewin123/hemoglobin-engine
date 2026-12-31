@@ -1,0 +1,6 @@
+Package {
+    name: "hb"
+    version: "0.1.0"
+    entry: "hb.main"
+    toolchain: "0.0.28"
+}

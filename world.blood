@@ -1,0 +1,59 @@
+namespace hb
+
+/// Handles are local to one world. IDs are never reused within it.
+@derive(Copy, Eq, std.Hash)
+pub struct Entity { priv id: u64 }
+
+@derive(Copy, Eq)
+pub struct Position { pub x: i64, pub y: i64 }
+
+/// Displacement per simulation tick.
+@derive(Copy)
+pub struct Velocity { pub dx: i64, pub dy: i64 }
+
+pub struct World {
+    priv next_id: u64 = 0
+    priv positions: Map<Entity, Position>
+    priv velocities: Map<Entity, Velocity>
+}
+
+pub fn World.new() -> World {
+    World { positions: Map.new(), velocities: Map.new() }
+}
+
+/// Every entity starts with a position. Velocity is optional.
+pub fn World.spawn(mut world: World, at: Position) -> Entity {
+    let entity = Entity { id: world.next_id }
+    world.next_id += 1
+    world.positions.insert(entity, at)
+    entity
+}
+
+pub fn World.despawn(mut world: World, entity: Entity) -> bool {
+    if world.positions.remove(entity) is .None { return false }
+    let _ = world.velocities.remove(entity)
+    true
+}
+
+pub fn World.position(world: World, entity: Entity) -> Option<Position> {
+    world.positions.lookup(entity)
+}
+
+pub fn World.set_velocity(mut world: World, entity: Entity, velocity: Velocity) -> bool {
+    if !world.positions.contains(entity) { return false }
+    world.velocities.insert(entity, velocity)
+    true
+}
+
+pub fn World.tick(mut world: World) {
+    movement(mut world.positions, world.velocities)
+}
+
+priv fn movement(mut positions: Map<Entity, Position>, velocities: Map<Entity, Velocity>) {
+    positions.for_each_mut { entity, mut pos =>
+        if velocities.lookup(entity) is .Some(v) {
+            pos.x += v.dx
+            pos.y += v.dy
+        }
+    }
+}
