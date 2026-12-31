@@ -1,0 +1,22 @@
+namespace hb
+
+@derive(Component, Copy, Eq)
+pub struct Position { pub x: i64, pub y: i64 }
+
+/// Displacement per simulation tick.
+@derive(Component, Copy, Eq)
+pub struct Velocity { pub dx: i64, pub dy: i64 }
+
+pub fn World.position(w: World, e: Entity) -> Option<Position> { w.get<Position>(e) }
+pub fn World.velocity(w: World, e: Entity) -> Option<Velocity> { w.get<Velocity>(e) }
+pub fn World.set_velocity(mut w: World, e: Entity, v: Velocity) -> bool { w.insert(e, v) }
+pub fn World.remove_velocity(mut w: World, e: Entity) -> bool { w.remove<Velocity>(e).is_some() }
+
+pub fn World.tick(mut w: World) {
+    w.each<Position, Velocity>(movement)
+}
+
+priv fn movement(mut pos: Position, v: Velocity) {
+    pos.x += v.dx
+    pos.y += v.dy
+}

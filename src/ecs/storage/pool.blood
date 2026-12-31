@@ -1,0 +1,54 @@
+namespace hb
+
+// A world owns one pool per concrete type. Sparse rows are one-based, zero means absent.
+priv struct Pool<T: Component + std.Storable> {
+    id: u64
+    slots: Vec<u64> = []
+    rows: Vec<u64> = []
+    values: Vec<T> = []
+    partner: u64 = 0
+    paired: u64 = 0
+    dirty: bool = true
+}
+
+priv fn row<T: Component + std.Storable>(p: Pool<T>, slot: u64) -> u64 {
+    if slot < p.rows.len() { p.rows[slot] } else { 0 }
+}
+
+priv fn put<T: Component + std.Storable>(mut p: Pool<T>, slot: u64, move value: T) {
+    let old = row(p, slot)
+    if old != 0 {
+        p.values[old - 1] = move value
+        return
+    }
+    if slot >= p.rows.len() {
+        let need = slot + 1
+        p.rows.reserve(need - p.rows.len())
+        while p.rows.len() < need { p.rows.push(0) }
+    }
+    p.values.push(move value)
+    p.slots.push(slot)
+    p.rows[slot] = p.values.len()
+    p.dirty = true
+}
+
+priv fn exchange<T: Component + std.Storable>(mut p: Pool<T>, i: u64, j: u64) {
+    if i == j { return }
+    p.values.swap(i, j)
+    p.slots.swap(i, j)
+    let a = p.slots[i]
+    let b = p.slots[j]
+    p.rows[a] = i + 1
+    p.rows[b] = j + 1
+}
+
+priv fn take<T: Component + std.Storable>(mut p: Pool<T>, slot: u64) -> Option<T> {
+    let at = row(p, slot)
+    if at == 0 { return .None }
+    let last = p.values.len() - 1
+    exchange(mut p, at - 1, last)
+    p.slots.truncate(last)
+    p.rows[slot] = 0
+    p.dirty = true
+    p.values.try_pop()
+}

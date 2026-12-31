@@ -1,0 +1,21 @@
+namespace hb.example
+
+@derive(hb.Component, Copy)
+pub struct Health { pub hp: i64 }
+
+@derive(hb.Component, Copy)
+pub struct Regen { pub amount: i64 }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let world = hb.World.new()
+    defer hb.World.close(move world)
+
+    let hero = world.spawn((hb.Position { x: 0, y: 0 }, Health { hp: 80 }))
+    let _ = world.insert(hero, Regen { amount: 5 })
+    world.each<Health, Regen> { mut health, regen => health.hp += regen.amount }
+
+    if world.get<Health>(hero) is .Some(health) {
+        std.sys.Stdio.write_out("${health.component_name()} = ${health.hp}\n")?
+    }
+    let _ = world.remove<Regen>(hero)
+}

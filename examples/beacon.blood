@@ -1,9 +1,13 @@
 namespace hb
 
+@derive(Component, Copy)
+priv struct Beacon {}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let world = World.new()
+    defer World.close(move world)
     let ship = world.spawn(Position { x: 0, y: 0 })
-    let beacon = world.spawn(Position { x: 10, y: 5 })
+    let beacon = world.spawn((Position { x: 10, y: 5 }, Beacon {}))
     let _ = world.set_velocity(ship, Velocity { dx: 2, dy: 1 })
     if world.velocity(ship) is .Some(v) {
         std.sys.Stdio.write_out("${v.component_name()} (${v.dx}, ${v.dy}) per tick\n")?

@@ -1,9 +1,5 @@
 namespace hb
 
-/// Handles belong to one world. Reusing a slot changes its generation.
-@derive(Copy, Eq, std.Hash)
-pub struct Entity { priv slot: u64, priv generation: u64 }
-
 priv const VACANT: u64 = std.u64.MAX
 
 @derive(Copy)
@@ -106,5 +102,5 @@ pub fn Group.despawn<A: Component + std.Storable, B: Component + std.Storable>(m
 pub fn Group.each<A: Component + std.Storable, B: Component + std.Storable>(
     mut g: Group<A, B>, f: (mut A, B) -> ()
 ) {
-    for i in 0..g.secondary.len() { f(mut g.primary[i], g.secondary[i]) }
+    dense(mut g.primary.slice_mut(0, g.secondary.len()), g.secondary.view_of(), f)
 }

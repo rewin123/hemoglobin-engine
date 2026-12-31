@@ -1,0 +1,25 @@
+namespace hb
+
+test "overlapping and reverse queries preserve aligned rows through edits" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn(Health { hp: 10 })
+    let b = w.spawn((Health { hp: 20 }, Regen { amount: 2 }))
+    let c = w.spawn((Health { hp: 30 }, Regen { amount: 3 }))
+    let d = w.spawn(Regen { amount: 4 })
+    let _ = w.insert(c, Position { x: 1, y: 0 })
+    let _ = w.insert(a, Position { x: 5, y: 0 })
+    w.each<Health, Regen> { mut hp, v => hp.hp += v.amount }
+    w.each<Health, Position> { mut hp, p => hp.hp += p.x }
+    w.each<Regen, Health> { mut v, hp => v.amount += hp.hp }
+    assert w.get<Health>(a) == .Some(Health { hp: 15 })
+    assert w.get<Regen>(b) == .Some(Regen { amount: 24 })
+    assert w.get<Regen>(c) == .Some(Regen { amount: 37 })
+    assert w.get<Regen>(d) == .Some(Regen { amount: 4 })
+    assert w.despawn(b)
+    assert w.insert(a, Regen { amount: 6 })
+    assert w.remove<Regen>(c).is_some()
+    w.each<Health, Regen> { mut hp, v => hp.hp += v.amount }
+    assert w.get<Health>(a) == .Some(Health { hp: 21 })
+    assert w.get<Health>(c) == .Some(Health { hp: 34 })
+}

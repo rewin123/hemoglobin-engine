@@ -1,0 +1,51 @@
+namespace hb
+
+test "movement skips entities without velocity" {
+    let world = World.new()
+    defer World.close(move world)
+    let start = Position { x: 1, y: 2 }
+    let ship = world.spawn(start)
+    let beacon = world.spawn(start)
+    assert world.set_velocity(ship, Velocity { dx: -3, dy: 1 })
+    world.tick()
+    world.tick()
+    assert world.position(ship) == .Some(Position { x: -5, y: 4 })
+    assert world.position(beacon) == .Some(start)
+}
+
+test "changing velocity replaces the previous component" {
+    let world = World.new()
+    defer World.close(move world)
+    let ship = world.spawn(Position { x: 0, y: 0 })
+    assert world.set_velocity(ship, Velocity { dx: 1, dy: 0 })
+    world.tick()
+    assert world.set_velocity(ship, Velocity { dx: 0, dy: 2 })
+    world.tick()
+    assert world.position(ship) == .Some(Position { x: 1, y: 2 })
+}
+
+test "removing the middle of a moving group preserves both neighbors" {
+    let w = World.new()
+    defer World.close(move w)
+    let idle = w.spawn(Position { x: 0, y: 0 })
+    let a = w.spawn(Position { x: 10, y: 0 })
+    let b = w.spawn(Position { x: 20, y: 0 })
+    let c = w.spawn(Position { x: 30, y: 0 })
+    assert w.set_velocity(a, Velocity { dx: 1, dy: 0 })
+    assert w.set_velocity(b, Velocity { dx: 2, dy: 0 })
+    assert w.set_velocity(c, Velocity { dx: 3, dy: 0 })
+    assert w.remove_velocity(b)
+    assert !w.remove_velocity(b)
+    assert w.velocity(b).is_none()
+    w.tick()
+    assert w.position(a) == .Some(Position { x: 11, y: 0 })
+    assert w.position(b) == .Some(Position { x: 20, y: 0 })
+    assert w.position(c) == .Some(Position { x: 33, y: 0 })
+    assert w.despawn(a)
+    assert w.set_velocity(idle, Velocity { dx: 4, dy: 0 })
+    assert w.set_velocity(b, Velocity { dx: 5, dy: 0 })
+    w.tick()
+    assert w.position(idle) == .Some(Position { x: 4, y: 0 })
+    assert w.position(b) == .Some(Position { x: 25, y: 0 })
+    assert w.position(c) == .Some(Position { x: 36, y: 0 })
+}

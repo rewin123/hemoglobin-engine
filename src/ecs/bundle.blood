@@ -1,0 +1,27 @@
+namespace hb
+
+/// A spawn recipe. Components implement this via @derive(Component).
+pub trait Bundle {
+    fn attach(move bundle: Self, mut w: World, e: Entity)
+}
+
+pub fn attach_component<T: Component + std.Storable>(move value: T, mut w: World, e: Entity) {
+    let _ = w.insert(e, move value)
+}
+
+impl<A: Bundle, B: Bundle> Bundle for (A, B) {
+    fn attach(move bundle: (A, B), mut w: World, e: Entity) {
+        let (a, b) = move bundle
+        Bundle.attach(move a, mut w, e)
+        Bundle.attach(move b, mut w, e)
+    }
+}
+
+impl<A: Bundle, B: Bundle, C: Bundle> Bundle for (A, B, C) {
+    fn attach(move bundle: (A, B, C), mut w: World, e: Entity) {
+        let (a, b, c) = move bundle
+        Bundle.attach(move a, mut w, e)
+        Bundle.attach(move b, mut w, e)
+        Bundle.attach(move c, mut w, e)
+    }
+}

@@ -1,0 +1,16 @@
+namespace hb
+
+test "derived components work with owned non-Copy values" {
+    let labels: Group<Label, Suffix> = Group.new()
+    let a = labels.spawn(Label { text: "first" })
+    let b = labels.spawn(Label { text: "second" })
+    assert labels.set_secondary(b, Suffix { text: "?" })
+    assert labels.set_secondary(b, Suffix { text: "!" })
+    labels.each { mut label, suffix => label.text.push(suffix.text) }
+    let .Some(first) = labels.get(a) else { assert false; return }
+    let .Some(second) = labels.get(b) else { assert false; return }
+    assert first.text == "first"
+    assert second.text == "second!"
+    assert first.component_name() == "hb.Label"
+    assert labels.despawn(b)
+}

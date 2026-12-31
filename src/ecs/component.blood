@@ -1,0 +1,41 @@
+namespace hb
+
+/// A storable data component. The generated name is for diagnostics and inspectors.
+@deriver(hb.derive_component, outputs: ["default", "impl hb.Bundle for {T}"],
+    uses: [hb.Bundle, hb.attach_component])
+pub trait Component {
+    fn component_name(value: Self) -> str from {};
+}
+
+pub fn derive_component(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    match info.shape {
+        .Struct { linear: false, fields } => {
+            for field in fields {
+                if field.may_borrow {
+                    return .Refuse { field: field.name.clone(), reason: "components must own their data" }
+                }
+            }
+        },
+        _ => return .Refuse { field: "", reason: "Component expects a non-linear struct" },
+    }
+    let b = std.meta.builder(s)
+    let name = std.meta.str_lit(mut b, info.path)
+    let ty = std.meta.push_ty(mut b, .Named { def: s.target, args: info.type_args.clone() })
+    let value = std.meta.param(mut b, 0)
+    let world = std.meta.param(mut b, 1)
+    let entity = std.meta.param(mut b, 2)
+    let attach = std.meta.fn_call(mut b, s.uses[1], [
+        std.meta.CallArg { convention: .Move, value },
+        std.meta.CallArg { convention: .Inout, value: world },
+        std.meta.read_arg(entity),
+    ])
+    std.meta.items(b, [
+        std.meta.Item.Impl { trait_def: s.trait_def, self_type: ty, fns: [
+            std.meta.ImplFn { name: "component_name", overflow: .Default, body: name }
+        ] },
+        std.meta.Item.Impl { trait_def: s.uses[0], self_type: ty, fns: [
+            std.meta.ImplFn { name: "attach", overflow: .Default, body: attach }
+        ] },
+    ])
+}

@@ -1,0 +1,82 @@
+namespace hb
+
+@derive(Component)
+priv struct Label { text: str }
+
+@derive(Component)
+priv struct Suffix { text: str }
+
+@derive(Component, Copy, Eq)
+priv struct Health { hp: i64 }
+
+@derive(Component, Copy, Eq)
+priv struct Regen { amount: i64 }
+
+test "removed handles cannot affect new entities" {
+    let world = World.new()
+    defer World.close(move world)
+    let start = Position { x: 0, y: 0 }
+    let old = world.spawn(start)
+    let velocity = Velocity { dx: 1, dy: 2 }
+    assert world.set_velocity(old, velocity)
+    assert world.despawn(old)
+    assert world.velocity(old).is_none()
+    let new_entity = world.spawn(start)
+    assert old != new_entity
+    assert !world.despawn(old)
+    assert !world.set_velocity(old, velocity)
+    world.tick()
+    assert world.position(old).is_none()
+    assert world.position(new_entity) == .Some(start)
+}
+
+test "recycled slots reject old handles and bound index growth" {
+    let w = World.new()
+    defer World.close(move w)
+    let origin = Position { x: 0, y: 0 }
+    let old = w.spawn(origin)
+    assert w.despawn(old)
+    for _ in 0..1000 {
+        let fresh = w.spawn(origin)
+        assert w.set_velocity(fresh, Velocity { dx: 1, dy: 0 })
+        assert !w.remove_velocity(old)
+        assert !w.despawn(old)
+        assert w.velocity(fresh) == .Some(Velocity { dx: 1, dy: 0 })
+        assert w.despawn(fresh)
+    }
+    assert w.generations.len() == 1
+}
+
+test "spawn accepts nested bundles and attaches identical layouts as distinct types" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn((Health { hp: 80 }, Regen { amount: 3 }, (Label { text: "npc" }, Suffix { text: "!" })))
+    assert w.get<Position>(e).is_none()
+    assert w.get<Health>(e) == .Some(Health { hp: 80 })
+    assert w.get<Regen>(e) == .Some(Regen { amount: 3 })
+    w.each<Health, Regen> { mut hp, regen => hp.hp += regen.amount }
+    assert w.get<Health>(e) == .Some(Health { hp: 83 })
+    assert w.insert(e, Health { hp: 100 })
+    assert w.remove<Health>(e) == .Some(Health { hp: 100 })
+    assert w.remove<Health>(e).is_none()
+    assert w.despawn(e)
+    let fresh = w.spawn_empty()
+    assert !w.insert(e, Label { text: "stale" })
+    assert w.get<Label>(fresh).is_none()
+    assert w.get<Regen>(fresh).is_none()
+    assert !w.alive(e)
+    assert w.alive(fresh)
+}
+
+test "owned component snapshots outlive the world" {
+    let w = World.new()
+    let e = w.spawn((Label { text: "a string that exceeds inline storage" }, Suffix { text: "!" }))
+    let before = w.get<Label>(e)
+    w.each<Label, Suffix> { mut label, suffix => label.text.push(suffix.text) }
+    let after = w.remove<Label>(e)
+    World.close(move w)
+    let .Some(first) = before else { assert false; return }
+    let .Some(last) = after else { assert false; return }
+    assert first.text == "a string that exceeds inline storage"
+    assert last.text == "a string that exceeds inline storage!"
+}

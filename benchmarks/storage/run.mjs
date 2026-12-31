@@ -118,6 +118,6 @@ for(const scene of Object.keys(scenes)) {
       mean(1),mean(2),scene==='wasm'? median(runs.flatMap(t=>t.copyNs)):null,runs[0].relocatedBytes].join(','))
   }
 }
-writeFileSync('samples.json',JSON.stringify({meta,trials})+'\n')
-writeFileSync('summary.csv',rows.join('\n')+'\n')
+writeFileSync('results/samples.json',JSON.stringify({meta,trials})+'\n')
+writeFileSync('results/summary.csv',rows.join('\n')+'\n')
 console.log(rows.join('\n'))

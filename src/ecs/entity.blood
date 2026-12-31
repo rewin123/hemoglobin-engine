@@ -1,0 +1,5 @@
+namespace hb
+
+/// Handles belong to one world. Reusing a slot changes its generation.
+@derive(Copy, Eq, std.Hash)
+pub struct Entity { priv slot: u64, priv generation: u64 }

@@ -1,0 +1,81 @@
+namespace hb
+
+/// Owns typed pools on the creating thread. Use defer World.close(move world).
+pub linear struct World {
+    priv pin: std.Pinned = std.Pinned {}
+    priv entries: Vec<Entry> = []
+    priv generations: Vec<u64> = []
+    priv free: Vec<u64> = []
+}
+
+pub fn World.new() -> World { World {} }
+
+pub fn World.close(move w: World) {
+    let World { entries, .. } = move w
+    for entry in entries { (entry.destroy)(entry.handle) }
+}
+
+pub fn World.alive(w: World, e: Entity) -> bool {
+    e.slot < w.generations.len() && w.generations[e.slot] == e.generation
+}
+
+/// Even generations are live. Odd generations are vacant, MAX is retired.
+pub fn World.spawn_empty(mut w: World) -> Entity {
+    let slot = w.free.try_pop() ?? w.generations.len()
+    if slot == w.generations.len() { w.generations.push(0) }
+    else { w.generations[slot] += 1 }
+    Entity { slot, generation: w.generations[slot] }
+}
+
+pub fn World.spawn<T: Bundle>(mut w: World, move bundle: T) -> Entity {
+    let e = w.spawn_empty()
+    Bundle.attach(move bundle, mut w, e)
+    e
+}
+
+pub fn World.despawn(mut w: World, e: Entity) -> bool {
+    if !w.alive(e) { return false }
+    for entry in w.entries { (entry.erase)(entry.handle, e.slot) }
+    w.generations[e.slot] += 1
+    if w.generations[e.slot] != std.u64.MAX { w.free.push(e.slot) }
+    true
+}
+
+pub fn World.insert<T: Component + std.Storable>(mut w: World, e: Entity, move value: T) -> bool {
+    if !w.alive(e) { return false }
+    match move ticket<T>(w) {
+        .Claimed(t) => {
+            let (lease, p) = std.hot.box_open(move t)
+            put(mut p, e.slot, move value)
+            std.hot.box_restore(move lease, move p)
+        },
+        .Invalid => register(mut w, e.slot, move value),
+        .Busy => return false,
+    }
+    true
+}
+
+pub fn World.get<T: Component + std.Storable + std.Clone>(w: World, e: Entity) -> Option<T> {
+    if !w.alive(e) { return .None }
+    match move ticket<T>(w) {
+        .Claimed(t) => {
+            let (lease, p) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move p)
+            let at = row(p, e.slot)
+            if at == 0 { .None } else { p.values.get_cloned(at - 1) }
+        },
+        .Busy => .None, .Invalid => .None,
+    }
+}
+
+pub fn World.remove<T: Component + std.Storable>(mut w: World, e: Entity) -> Option<T> {
+    if !w.alive(e) { return .None }
+    match move ticket<T>(w) {
+        .Claimed(t) => {
+            let (lease, p) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move p)
+            take(mut p, e.slot)
+        },
+        .Busy => .None, .Invalid => .None,
+    }
+}

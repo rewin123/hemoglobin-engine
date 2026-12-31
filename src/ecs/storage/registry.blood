@@ -1,0 +1,39 @@
+namespace hb
+
+// Type erasure stops at the pool boundary. Only the owning world sees these handles.
+@derive(Copy)
+priv struct Entry {
+    handle: u64
+    erase: fn(u64, u64) -> ()
+    destroy: fn(u64) -> ()
+}
+
+priv fn erase_slot<T: Component + std.Storable>(handle: u64, slot: u64) {
+    std.hot.with_box_mut<Pool<T>, ()>(handle) { mut p =>
+        let _ = take(mut p, slot)
+    }
+}
+
+// The runtime validates nominal type and ABI. Component names never serve as type IDs.
+priv fn ticket<T: Component + std.Storable>(w: World) -> std.hot.BoxClaim<std.hot.BoxTicket<Pool<T>>> {
+    let key = std.hot.box_key<Pool<T>>()
+    for entry in w.entries {
+        match move std.hot.try_box_ticket(entry.handle, key) {
+            .Claimed(t) => return .Claimed(move t),
+            .Busy => return .Busy,
+            .Invalid => {},
+        }
+    }
+    .Invalid
+}
+
+priv fn register<T: Component + std.Storable>(mut w: World, slot: u64, move value: T) {
+    let p = Pool<T> { id: w.entries.len() + 1 }
+    put(mut p, slot, move value)
+    let handle = std.hot.box_new(move p)
+    w.entries.push(Entry {
+        handle,
+        erase: { h, i => erase_slot<T>(h, i) },
+        destroy: { h => std.hot.box_drop<Pool<T>>(h) },
+    })
+}
