@@ -18,8 +18,8 @@ blood run hb.example.main  # здоровье героя растёт с 80 до
 
 ## Системы
 
-Передай функцию в `world.run_system`. По типу её параметра движок создаст
-запрос к текущему миру. В примере система читает `Regen` и меняет `Health`.
+Передай функцию в `world.run_system`. По типу её параметра движок подготовит
+запросы к текущему миру. В примере система читает `Regen` и меняет `Health`.
 
 ```blood
 priv fn heal(heroes: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>) {
@@ -39,17 +39,50 @@ priv fn demo() -> Option<Health> {
 ```
 
 Каждый вызов запускает функцию один раз, даже в пустом мире. Система сама
-вызывает `each` для обхода сущностей. Результат функции можно сразу использовать,
-например `let total = world.run_system(total_health)`. Изменения видны следующей
-системе. Встроенное движение запускается через `world.run_system(hb.movement)`
-или привычный `world.tick()`.
+вызывает `each` для обхода сущностей. Встроенное движение запускается через
+`world.run_system(hb.movement)` или привычный `world.tick()`.
 
-Встроенные варианты [SystemParam](src/ecs/system.blood) принимают один
-`SystemQuery<D, F>` или кортеж из двух таких запросов. Пример с двумя запросами
-есть в [тестах систем](src/ecs/system_tests.blood). Каждый `each` освобождает
-пулы при выходе, поэтому их можно последовательно использовать в обоих запросах.
-Сам `SystemQuery` действует только во время вызова. Для прямого обхода вне системы
-передай мир в `each` явно.
+### Несколько запросов в одной системе
+
+Добавляй в структуру с `@derive(hb.SystemParam, Copy)` столько полей, сколько
+нужно системе. Именованные наборы можно вкладывать друг в друга. В
+[примере с героями](examples/components.blood) система лечит героев, затем
+считает суммарное здоровье и число замороженных сущностей.
+
+```blood
+@derive(hb.SystemParam, Copy)
+priv struct HeroQueries {
+    healing: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>
+    visible: hb.SystemQuery<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>>
+    frozen: hb.SystemQuery<hb.Entity, hb.With<Frozen>>
+}
+
+priv fn update_heroes(q: HeroQueries) -> (i64, u64) {
+    q.healing.each { mut health, regen => health.hp += regen.amount }
+    let total: i64 = 0
+    q.visible.each { health => total += health.hp }
+    let frozen: u64 = 0
+    q.frozen.each { _ => frozen += 1 }
+    (total, frozen)
+}
+```
+
+Вызов `let (total, frozen) = world.run_system(update_heroes)` вернёт результат
+функции. Каждый `each` освобождает пулы при выходе, поэтому второй запрос
+видит здоровье после лечения. Сами запросы действуют только во время вызова.
+
+Функция принимает один параметр. Кроме структуры и одиночного запроса можно
+передать пару или тройку параметров с `Copy`. Для большего числа запросов
+вкладывай кортежи, например `((a, b), (c, d), e)`. Структуры и кортежи
+можно сочетать. Примеры есть в [тестах систем](src/ecs/system_tests.blood).
+
+Если ты реализовывал `SystemParam<R>.run` вручную, теперь реализуй
+[`SystemParam.bind(context)`](src/ecs/system.blood). Метод возвращает
+параметр системы, а функцию вызывает сам мир. Для обобщённой структуры
+вида `Stats<T>` с полем `SystemQuery<T>` напиши `impl` вручную, поскольку
+Blood 0.0.28 при `@derive` потребует `SystemParam` и от самого компонента `T`.
+
+Для прямого обхода вне системы передай мир в `each` явно.
 
 ```blood
 let frozen: Vec<hb.Entity> = []

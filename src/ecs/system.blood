@@ -1,27 +1,59 @@
 namespace hb
 
-/// Run once, even when the query matches no entities. The system chooses when to iterate.
-pub fn World.run_system<P: SystemParam<R>, R>(mut w: World, system: P -> R) -> R from { system } {
-    SystemParam.run(Option<P>.None, mut w, system)
+/// Run once, even when no entities match. All parameters borrow the same world.
+pub fn World.run_system<P: SystemParam, R>(mut w: World, system: P -> R) -> R from { system } {
+    let context = SystemContext { world: w }
+    invoke_system(SystemParam.bind<P>(context), system)
 }
 
-/// Bind a system's parameter for the duration of one call.
-pub trait SystemParam<R> {
-    fn run(marker: Option<Self>, mut world: World, system: Self -> R) -> R from { system }
+// Keep the borrow of the bound parameters out of the system's return value.
+priv fn invoke_system<P, R>(params: P, system: P -> R) -> R from { system } {
+    system(params)
 }
 
-impl<D, F: QueryRequst, R> SystemParam<R> for SystemQuery<D, F> {
-    fn run(marker: Option<SystemQuery<D, F>>, mut world: World, system: SystemQuery<D, F> -> R) -> R {
-        system(SystemQuery<D, F> { world })
+/// Only the runner can grant access to mutable queries.
+@derive(Copy)
+pub struct SystemContext { priv world: view World }
+
+/// Derive this on a struct to bind each field for the duration of one run.
+@deriver(hb.derive_system_param)
+pub trait SystemParam {
+    fn bind(context: SystemContext) -> Self from { context }
+}
+
+impl<D, F: QueryRequst> SystemParam for SystemQuery<D, F> {
+    fn bind(context: SystemContext) -> SystemQuery<D, F> {
+        SystemQuery<D, F> { world: context.world }
     }
 }
 
-impl<A, F: QueryRequst, B, G: QueryRequst, R>
-    SystemParam<R> for (SystemQuery<A, F>, SystemQuery<B, G>) {
-    fn run(
-        marker: Option<(SystemQuery<A, F>, SystemQuery<B, G>)>, mut world: World,
-        system: ((SystemQuery<A, F>, SystemQuery<B, G>)) -> R
-    ) -> R {
-        system((SystemQuery<A, F> { world }, SystemQuery<B, G> { world }))
+impl<A: SystemParam + std.Copy, B: SystemParam + std.Copy> SystemParam for (A, B) {
+    fn bind(context: SystemContext) -> (A, B) {
+        (SystemParam.bind<A>(context), SystemParam.bind<B>(context))
     }
+}
+
+impl<A: SystemParam + std.Copy, B: SystemParam + std.Copy, C: SystemParam + std.Copy>
+    SystemParam for (A, B, C) {
+    fn bind(context: SystemContext) -> (A, B, C) {
+        (SystemParam.bind<A>(context), SystemParam.bind<B>(context), SystemParam.bind<C>(context))
+    }
+}
+
+pub fn derive_system_param(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    let .Struct { linear: false, fields } = info.shape else {
+        return .Refuse { field: "", reason: "SystemParam expects a non-linear struct" }
+    }
+    let b = std.meta.builder(s)
+    let inits: Vec<std.meta.FieldInit> = []
+    for field in fields {
+        let context = std.meta.param(mut b, 0)
+        let value = std.meta.trait_call_typed(mut b, s.trait_def, "bind", [field.ty], [
+            std.meta.read_arg(context),
+        ])
+        inits.push(std.meta.FieldInit { name: field.name.clone(), value })
+    }
+    let body = std.meta.quote_record(mut b, s.target, inits)
+    std.meta.emit_one(b, "bind", .Default, body)
 }

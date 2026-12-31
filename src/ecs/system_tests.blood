@@ -82,3 +82,71 @@ test "system queries release pools between visits and allow nested membership ch
     World.close(move w)
     assert ready == [hero]
 }
+
+@derive(SystemParam, Copy)
+priv struct HealthQueries {
+    healing: SystemQuery<(Mut<Health>, Regen), Without<Label>>
+    total: SystemQuery<Health>
+}
+
+@derive(SystemParam, Copy)
+priv struct TurnQueries {
+    health: HealthQueries
+    movers: SystemQuery<(Mut<Position>, Velocity)>
+    paused: SystemQuery<Entity, With<Label>>
+    labels: SystemQuery<Label>
+}
+
+priv fn turn(q: TurnQueries) -> (i64, u64) {
+    movement(q.movers)
+    let _ = regenerate(q.health.healing)
+    let hp: i64 = 0
+    q.health.total.each { h => hp += h.hp }
+    let paused: u64 = 0
+    q.paused.each { _ => paused += 1 }
+    let labels: u64 = 0
+    q.labels.each { label => if label.text == "paused" { labels += 1 } }
+    assert labels == paused
+    (hp, paused)
+}
+
+test "named system parameters compose and rebind all queries on every run" {
+    let w = World.new()
+    defer World.close(move w)
+    assert w.run_system(turn) == (0, 0)
+    let e = w.spawn((Health { hp: 5 }, Regen { amount: 2 }, Label { text: "paused" }))
+    let ship = w.spawn((Position { x: 1, y: 0 }, Velocity { dx: 3, dy: 0 }))
+    assert w.run_system(turn) == (5, 1)
+    assert w.remove<Label>(e).is_some()
+    assert w.run_system(turn) == (7, 0)
+    assert w.position(ship) == .Some(Position { x: 7, y: 0 })
+}
+
+test "nested tuple parameters share borrow guards and release them after each visit" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn(Health { hp: 4 })
+    let calls: u64 = 0
+    let result = w.run_system { (params: (
+        (SystemQuery<Mut<Health>>, SystemQuery<Health>),
+        (SystemQuery<Entity, With<Health>>, SystemQuery<Mut<Health>>),
+        SystemQuery<Health>
+    )) -> (u64, u64, i64) =>
+        calls += 1
+        let ((first, read), (members, second), final_hp) = params
+        let nested_reads: u64 = 0
+        let matches: u64 = 0
+        first.each { mut h =>
+            read.each { _ => nested_reads += 1 }
+            members.each { found => if found == e { matches += 1 } }
+            h.hp += 1
+        }
+        second.each { mut h => h.hp *= 2 }
+        let hp: i64 = 0
+        final_hp.each { h => hp += h.hp }
+        (nested_reads, matches, hp)
+    }
+    assert calls == 1
+    assert result == (0, 1, 10)
+    assert w.get<Health>(e) == .Some(Health { hp: 10 })
+}
