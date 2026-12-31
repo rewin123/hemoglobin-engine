@@ -6,16 +6,29 @@ pub struct Health { pub hp: i64 }
 @derive(hb.Component, Copy)
 pub struct Regen { pub amount: i64 }
 
+@derive(hb.Component, Copy)
+pub struct Frozen {}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let world = hb.World.new()
     defer hb.World.close(move world)
 
     let hero = world.spawn((hb.Position { x: 0, y: 0 }, Health { hp: 80 }))
     let _ = world.insert(hero, Regen { amount: 5 })
-    world.each<Health, Regen> { mut health, regen => health.hp += regen.amount }
+    let _ = world.spawn((Health { hp: 25 }, Regen { amount: 2 }, Frozen {}))
+
+    let heal = hb.Query<(hb.Mut<Health>, Regen), hb.Without<Frozen>> {}
+    heal.each(mut world) { mut health, regen => health.hp += regen.amount }
+
+    let visible = hb.Query<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>> {}
+    let total: i64 = 0
+    visible.each(world) { health => total += health.hp }
+
+    let frozen: Vec<hb.Entity> = []
+    hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 
     if world.get<Health>(hero) is .Some(health) {
-        std.sys.Stdio.write_out("${health.component_name()} = ${health.hp}\n")?
+        std.sys.Stdio.write_out("${health.component_name()} = ${health.hp}, total = $total, frozen = ${frozen.len()}\n")?
     }
     let _ = world.remove<Regen>(hero)
 }

@@ -1,0 +1,60 @@
+namespace hb
+
+/// Reusable, stateless description. D selects borrowed data, F only filters membership.
+@derive(Copy)
+pub struct Query<D, F: QueryRequst = All> {}
+/// Mark a component for exclusive access. Unmarked components are read-only.
+@derive(Copy)
+pub struct Mut<T> {}
+
+pub trait ReadQuery<T> {
+    fn each(q: Self, world: World, visit: T -> ())
+}
+
+pub trait WriteQuery<T> {
+    fn each(q: Self, mut world: World, visit: (mut T) -> ())
+}
+
+impl<T: Component + std.Storable, F: QueryRequst> ReadQuery<T> for Query<T, F> {
+    fn each(q: Query<T, F>, world: World, visit: T -> ()) {
+        visit_one<T, F>(world) { mut value => visit(value) }
+    }
+}
+
+impl<T: Component + std.Storable, F: QueryRequst> WriteQuery<T> for Query<Mut<T>, F> {
+    fn each(q: Query<Mut<T>, F>, mut world: World, visit: (mut T) -> ()) {
+        visit_one<T, F>(world, visit)
+    }
+}
+
+priv fn visit_one<T: Component + std.Storable, F: QueryRequst>(w: World, visit: (mut T) -> ()) {
+    let filter = prepare<F>(w)
+    match move ticket<T>(w) {
+        .Claimed(t) => {
+            let (lease, pool) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move pool)
+            for i in 0..pool.values.len() {
+                if filter.matches(w, pool.slots[i]) { visit(mut pool.values[i]) }
+            }
+        },
+        .Busy => {},
+        .Invalid => {},
+    }
+}
+
+/// Filter-only queries visit live handles, including entities with no components.
+pub trait EntityQuery {
+    fn each(q: Self, world: World, visit: Entity -> ())
+}
+
+impl<F: QueryRequst> EntityQuery for Query<Entity, F> {
+    fn each(q: Query<Entity, F>, world: World, visit: Entity -> ()) {
+        let filter = prepare<F>(world)
+        for slot in 0..world.generations.len() {
+            let generation = world.generations[slot]
+            if generation % 2 == 0 && filter.matches(world, slot) {
+                visit(Entity { slot, generation })
+            }
+        }
+    }
+}

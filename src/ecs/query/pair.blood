@@ -1,0 +1,135 @@
+namespace hb
+
+/// Visit entities with both components. The first is writable, the second read-only.
+/// A repeated component type cannot provide both borrows and matches no rows.
+pub fn World.each<A: Component + std.Storable, B: Component + std.Storable>(
+    mut w: World, f: (mut A, B) -> ()
+) {
+    Query<(Mut<A>, B)> {}.each(mut w, f)
+}
+
+pub trait ReadPair<A, B> {
+    fn each(q: Self, world: World, visit: (A, B) -> ())
+}
+
+pub trait WriteFirst<A, B> {
+    fn each(q: Self, mut world: World, visit: (mut A, B) -> ())
+}
+
+pub trait WriteSecond<A, B> {
+    fn each(q: Self, mut world: World, visit: (A, mut B) -> ())
+}
+
+pub trait WritePair<A, B> {
+    fn each(q: Self, mut world: World, visit: (mut A, mut B) -> ())
+}
+
+impl<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>
+    ReadPair<A, B> for Query<(A, B), F> {
+    fn each(q: Query<(A, B), F>, world: World, visit: (A, B) -> ()) {
+        visit_pair<A, B, F>(world) { mut a, mut b => visit(a, b) }
+    }
+}
+
+impl<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>
+    WriteFirst<A, B> for Query<(Mut<A>, B), F> {
+    fn each(q: Query<(Mut<A>, B), F>, mut world: World, visit: (mut A, B) -> ()) {
+        visit_pair<A, B, F>(world) { mut a, mut b => visit(mut a, b) }
+    }
+}
+
+impl<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>
+    WriteSecond<A, B> for Query<(A, Mut<B>), F> {
+    fn each(q: Query<(A, Mut<B>), F>, mut world: World, visit: (A, mut B) -> ()) {
+        visit_pair<A, B, F>(world) { mut a, mut b => visit(a, mut b) }
+    }
+}
+
+impl<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>
+    WritePair<A, B> for Query<(Mut<A>, Mut<B>), F> {
+    fn each(q: Query<(Mut<A>, Mut<B>), F>, mut world: World, visit: (mut A, mut B) -> ()) {
+        visit_pair<A, B, F>(world, visit)
+    }
+}
+
+// Resolve the filter before opening the data pools, including With<A> on a query for A.
+priv fn visit_pair<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>(
+    w: World, f: (mut A, mut B) -> ()
+) {
+    if std.mem.same_type<A, B>() { return }
+    let filter = prepare<F>(w)
+    match move ticket<A>(w) {
+        .Claimed(left) => {
+            let (lease, a) = std.hot.box_open(move left)
+            defer std.hot.box_restore(move lease, move a)
+            match move ticket<B>(w) {
+                .Claimed(right) => {
+                    let (other, b) = std.hot.box_open(move right)
+                    defer std.hot.box_restore(move other, move b)
+                    join(mut a, mut b, w, filter, f)
+                },
+                .Busy => {}, .Invalid => {},
+            }
+        },
+        .Busy => {}, .Invalid => {},
+    }
+}
+
+// Walk the smaller set. A hit swaps only with an already examined row.
+priv fn align_pair<A: Component + std.Storable, B: Component + std.Storable>(
+    mut a: Pool<A>, mut b: Pool<B>
+) {
+    let n: u64 = 0
+    for i in 0..a.values.len() {
+        let other = row(b, a.slots[i])
+        if other != 0 {
+            exchange(mut a, i, n)
+            exchange(mut b, other - 1, n)
+            n += 1
+        }
+    }
+    a.partner = b.id
+    b.partner = a.id
+    a.paired = n
+    b.paired = n
+    a.dirty = false
+    b.dirty = false
+}
+
+priv fn join<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>(
+    mut a: Pool<A>, mut b: Pool<B>, w: World, filter: F, f: (mut A, mut B) -> ()
+) {
+    if (a.partner == 0 || a.partner == b.id) && (b.partner == 0 || b.partner == a.id) {
+        if a.dirty || b.dirty {
+            if a.values.len() <= b.values.len() { align_pair(mut a, mut b) }
+            else { align_pair(mut b, mut a) }
+        }
+        if std.mem.same_type<F, All>() {
+            dense_pair(mut a.values.slice_mut(0, a.paired), mut b.values.slice_mut(0, b.paired), f)
+        } else {
+            for i in 0..a.paired {
+                if filter.matches(w, a.slots[i]) { f(mut a.values[i], mut b.values[i]) }
+            }
+        }
+    } else if a.values.len() <= b.values.len() {
+        // Overlapping queries must preserve the first pair's physical order.
+        for i in 0..a.values.len() {
+            let other = row(b, a.slots[i])
+            if other != 0 && filter.matches(w, a.slots[i]) {
+                f(mut a.values[i], mut b.values[other - 1])
+            }
+        }
+    } else {
+        for i in 0..b.values.len() {
+            let other = row(a, b.slots[i])
+            if other != 0 && filter.matches(w, b.slots[i]) {
+                f(mut a.values[other - 1], mut b.values[i])
+            }
+        }
+    }
+}
+
+@inline(always)
+priv fn dense_pair<A: std.Storable, B: std.Storable>(mut left: [A], mut right: [B], f: (mut A, mut B) -> ()) {
+    for i in 0..right.len() { f(mut left[i], mut right[i]) }
+}

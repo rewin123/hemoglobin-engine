@@ -1,0 +1,101 @@
+namespace hb
+
+priv fn collect_while_reading(w: World, marked: Query<Entity, With<Label>>, mut found: Vec<Entity>) {
+    Query<Label> {}.each(w) { label =>
+        if label.text == "a string that exceeds inline storage" {
+            marked.each(w) { e => found.push(e) }
+        }
+    }
+}
+
+test "entity filters work across worlds and while the matching component is borrowed" {
+    let w = World.new()
+    defer World.close(move w)
+    let other = World.new()
+    defer World.close(move other)
+    let a = w.spawn(Label { text: "a string that exceeds inline storage" })
+    let _ = w.spawn(Suffix { text: "!" })
+    let _ = other.spawn(Suffix { text: "?" })
+    let b = other.spawn(Label { text: "other" })
+    let marked = Query<Entity, With<Label>> {}
+    let found: Vec<Entity> = []
+    collect_while_reading(w, marked, mut found)
+    marked.each(other) { e => found.push(e) }
+    assert found.len() == 2
+    assert found[0] == a
+    assert found[1] == b
+}
+
+test "a reusable query reads or writes only matching values across registration and removal" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn(Health { hp: 10 })
+    let b = w.spawn(Health { hp: 20 })
+    let regen = Query<Mut<Health>, With<Regen>> {}
+    let idle = Query<Health, Without<Regen>> {}
+    let sum: i64 = 0
+    regen.each(mut w) { mut hp => hp.hp += 1 }
+    idle.each(w) { hp => sum += hp.hp }
+    assert sum == 30
+    assert w.insert(a, Regen { amount: 7 })
+    regen.each(mut w) { mut hp => hp.hp += 1 }
+    assert w.get<Health>(a) == .Some(Health { hp: 11 })
+    assert w.get<Health>(b) == .Some(Health { hp: 20 })
+    sum = 0
+    idle.each(w) { hp => sum += hp.hp }
+    assert sum == 20
+    assert w.remove<Regen>(a).is_some()
+    regen.each(mut w) { mut hp => hp.hp += 1 }
+    assert w.get<Health>(a) == .Some(Health { hp: 11 })
+}
+
+test "nested AND and inclusive OR select each matching entity once" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn((Health { hp: 1 }, Label { text: "a" }))
+    let b = w.spawn((Health { hp: 2 }, Suffix { text: "b" }))
+    let c = w.spawn((Health { hp: 3 }, Label { text: "c" }, Suffix { text: "!" }))
+    let d = w.spawn((Health { hp: 4 }, Label { text: "d" }, Regen { amount: 5 }))
+    let e = w.spawn(Health { hp: 5 })
+    let _ = w.spawn(Label { text: "not data" })
+    let q = Query<Mut<Health>, (Or<With<Label>, With<Suffix>>, Without<Regen>)> {}
+    q.each(mut w) { mut h => h.hp += 100 }
+    assert w.get<Health>(a) == .Some(Health { hp: 101 })
+    assert w.get<Health>(b) == .Some(Health { hp: 102 })
+    assert w.get<Health>(c) == .Some(Health { hp: 103 })
+    assert w.get<Health>(d) == .Some(Health { hp: 4 })
+    assert w.get<Health>(e) == .Some(Health { hp: 5 })
+}
+
+test "membership follows slot reuse across bitset words, even for empty entities" {
+    let w = World.new()
+    defer World.close(move w)
+    let marked = Query<Entity, With<Label>> {}
+    let unmarked = Query<Entity, Without<Label>> {}
+    let all = Query<Entity> {}
+    for _ in 0..63 { let _ = w.spawn_empty() }
+    let a = w.spawn(Label { text: "last in first word" })
+    let b = w.spawn(Label { text: "first in second word" })
+    let c = w.spawn_empty()
+    let slots: Vec<Entity> = []
+    marked.each(w) { e => slots.push(e) }
+    assert slots.len() == 2
+    assert slots.contains(a)
+    assert slots.contains(b)
+    assert w.despawn(b)
+    let fresh = w.spawn_empty()
+    assert !w.insert(b, Label { text: "stale" })
+    assert w.insert(c, Label { text: "third" })
+    assert w.despawn(a)
+    slots.clear()
+    marked.each(w) { e => slots.push(e) }
+    assert slots.len() == 1
+    assert slots[0] == c
+    slots.clear()
+    unmarked.each(w) { e => slots.push(e) }
+    assert slots.len() == 64
+    assert slots.contains(fresh)
+    let count: u64 = 0
+    all.each(w) { _ => count += 1 }
+    assert count == 65
+}

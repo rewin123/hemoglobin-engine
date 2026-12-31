@@ -1,0 +1,65 @@
+namespace hb
+
+test "overlapping and reverse queries preserve aligned rows through edits" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn(Health { hp: 10 })
+    let b = w.spawn((Health { hp: 20 }, Regen { amount: 2 }))
+    let c = w.spawn((Health { hp: 30 }, Regen { amount: 3 }))
+    let d = w.spawn(Regen { amount: 4 })
+    let _ = w.insert(c, Position { x: 1, y: 0 })
+    let _ = w.insert(a, Position { x: 5, y: 0 })
+    w.each<Health, Regen> { mut hp, v => hp.hp += v.amount }
+    w.each<Health, Position> { mut hp, p => hp.hp += p.x }
+    w.each<Regen, Health> { mut v, hp => v.amount += hp.hp }
+    assert w.get<Health>(a) == .Some(Health { hp: 15 })
+    assert w.get<Regen>(b) == .Some(Regen { amount: 24 })
+    assert w.get<Regen>(c) == .Some(Regen { amount: 37 })
+    assert w.get<Regen>(d) == .Some(Regen { amount: 4 })
+    assert w.despawn(b)
+    assert w.insert(a, Regen { amount: 6 })
+    assert w.remove<Regen>(c).is_some()
+    w.each<Health, Regen> { mut hp, v => hp.hp += v.amount }
+    assert w.get<Health>(a) == .Some(Health { hp: 21 })
+    assert w.get<Health>(c) == .Some(Health { hp: 34 })
+}
+
+test "pair modes borrow both values and resolve same-type presence filters before visits" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn((Health { hp: 12 }, Regen { amount: 4 }, Label { text: "ally" }))
+    let b = w.spawn((Health { hp: 5 }, Regen { amount: 1 }))
+    let _ = w.spawn(Health { hp: 100 })
+    let sum: i64 = 0
+    Query<(Health, Regen), With<Regen>> {}.each(w) { h, r => sum += h.hp + r.amount }
+    assert sum == 22
+    Query<(Health, Mut<Regen>), With<Label>> {}.each(mut w) { h, mut r => r.amount = h.hp }
+    Query<(Mut<Health>, Mut<Regen>), Without<Label>> {}.each(mut w) { mut h, mut r =>
+        h.hp += r.amount
+        r.amount = 0
+    }
+    assert w.get<Regen>(a) == .Some(Regen { amount: 12 })
+    assert w.get<Health>(a) == .Some(Health { hp: 12 })
+    assert w.get<Regen>(b) == .Some(Regen { amount: 0 })
+    assert w.get<Health>(b) == .Some(Health { hp: 6 })
+    Query<(Mut<Health>, Health)> {}.each(mut w) { mut h, other => h.hp += other.hp }
+    assert w.get<Health>(a) == .Some(Health { hp: 12 })
+}
+
+test "filters use entity slots when both sides of a sparse join have been permuted" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn((Health { hp: 2 }, Position { x: 3, y: 0 }))
+    let b = w.spawn((Health { hp: 4 }, Position { x: 5, y: 0 }, Regen { amount: 6 }))
+    let _ = w.spawn(Health { hp: 7 })
+    let _ = w.spawn((Position { x: 100, y: 0 }, Regen { amount: 0 }))
+    Query<(Mut<Health>, Regen)> {}.each(mut w) { mut h, r => h.hp += r.amount }
+    let q = Query<(Mut<Health>, Position), With<Regen>> {}
+    q.each(mut w) { mut h, p => h.hp += p.x }
+    assert w.get<Health>(b) == .Some(Health { hp: 15 })
+    assert w.insert(a, Regen { amount: 1 })
+    assert w.remove<Position>(b).is_some()
+    q.each(mut w) { mut h, p => h.hp += p.x }
+    assert w.get<Health>(a) == .Some(Health { hp: 5 })
+    assert w.get<Health>(b) == .Some(Health { hp: 15 })
+}

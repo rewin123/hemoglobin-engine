@@ -20,7 +20,8 @@ pub fn World.alive(w: World, e: Entity) -> bool {
 }
 
 /// Even generations are live. Odd generations are vacant, MAX is retired.
-pub fn World.spawn_empty(mut w: World) -> Entity {
+pub fn World.spawn_empty(mut w: World) -> Entity
+    requires w.free.len() != 0 || w.generations.len() < std.BitSet.MAX_BITS {
     let slot = w.free.try_pop() ?? w.generations.len()
     if slot == w.generations.len() { w.generations.push(0) }
     else { w.generations[slot] += 1 }
@@ -35,7 +36,9 @@ pub fn World.spawn<T: Bundle>(mut w: World, move bundle: T) -> Entity {
 
 pub fn World.despawn(mut w: World, e: Entity) -> bool {
     if !w.alive(e) { return false }
-    for entry in w.entries { (entry.erase)(entry.handle, e.slot) }
+    for entry in mut w.entries {
+        if entry.members.clear(e.slot) { (entry.erase)(entry.handle, e.slot) }
+    }
     w.generations[e.slot] += 1
     if w.generations[e.slot] != std.u64.MAX { w.free.push(e.slot) }
     true
@@ -47,6 +50,7 @@ pub fn World.insert<T: Component + std.Storable>(mut w: World, e: Entity, move v
         .Claimed(t) => {
             let (lease, p) = std.hot.box_open(move t)
             put(mut p, e.slot, move value)
+            let _ = w.entries[p.id - 1].members.set(e.slot)
             std.hot.box_restore(move lease, move p)
         },
         .Invalid => register(mut w, e.slot, move value),
@@ -74,6 +78,7 @@ pub fn World.remove<T: Component + std.Storable>(mut w: World, e: Entity) -> Opt
         .Claimed(t) => {
             let (lease, p) = std.hot.box_open(move t)
             defer std.hot.box_restore(move lease, move p)
+            let _ = w.entries[p.id - 1].members.clear(e.slot)
             take(mut p, e.slot)
         },
         .Busy => .None, .Invalid => .None,

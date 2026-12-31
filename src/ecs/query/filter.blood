@@ -1,0 +1,62 @@
+namespace hb
+
+/// Resolve a type-level condition once per traversal, then test entity slots.
+/// Implementations should only consult membership, never fetch component values.
+pub trait QueryRequst {
+    fn prepare(marker: Option<Self>, world: World) -> Self
+    fn matches(filter: Self, world: World, slot: u64) -> bool
+}
+
+@derive(Copy)
+pub struct All {}
+@derive(Copy)
+pub struct With<T> { priv pool: u64 }
+@derive(Copy)
+pub struct Without<T> { priv pool: u64 }
+@derive(Copy)
+pub struct Or<L, R> { priv left: L, priv right: R }
+
+impl QueryRequst for All {
+    fn prepare(marker: Option<All>, world: World) -> All { All {} }
+    fn matches(filter: All, world: World, slot: u64) -> bool { true }
+}
+
+impl<T: Component + std.Storable> QueryRequst for With<T> {
+    fn prepare(marker: Option<With<T>>, world: World) -> With<T> {
+        With<T> { pool: pool_id<T>(world) }
+    }
+    fn matches(filter: With<T>, world: World, slot: u64) -> bool {
+        filter.pool != 0 && world.entries[filter.pool - 1].members.get(slot)
+    }
+}
+
+impl<T: Component + std.Storable> QueryRequst for Without<T> {
+    fn prepare(marker: Option<Without<T>>, world: World) -> Without<T> {
+        Without<T> { pool: pool_id<T>(world) }
+    }
+    fn matches(filter: Without<T>, world: World, slot: u64) -> bool {
+        filter.pool == 0 || !world.entries[filter.pool - 1].members.get(slot)
+    }
+}
+
+impl<L: QueryRequst, R: QueryRequst> QueryRequst for Or<L, R> {
+    fn prepare(marker: Option<Or<L, R>>, world: World) -> Or<L, R> {
+        Or { left: prepare<L>(world), right: prepare<R>(world) }
+    }
+    fn matches(filter: Or<L, R>, world: World, slot: u64) -> bool {
+        filter.left.matches(world, slot) || filter.right.matches(world, slot)
+    }
+}
+
+impl<L: QueryRequst, R: QueryRequst> QueryRequst for (L, R) {
+    fn prepare(marker: Option<(L, R)>, world: World) -> (L, R) {
+        (prepare<L>(world), prepare<R>(world))
+    }
+    fn matches(filter: (L, R), world: World, slot: u64) -> bool {
+        filter.0.matches(world, slot) && filter.1.matches(world, slot)
+    }
+}
+
+priv fn prepare<F: QueryRequst>(w: World) -> F {
+    QueryRequst.prepare(Option<F>.None, w)
+}

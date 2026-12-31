@@ -1,8 +1,9 @@
 namespace hb
 
 // Type erasure stops at the pool boundary. Only the owning world sees these handles.
-@derive(Copy)
 priv struct Entry {
+    // Filter on entity slots without looking up a value or depending on dense row order.
+    members: std.BitSet
     handle: u64
     erase: fn(u64, u64) -> ()
     destroy: fn(u64) -> ()
@@ -31,9 +32,30 @@ priv fn register<T: Component + std.Storable>(mut w: World, slot: u64, move valu
     let p = Pool<T> { id: w.entries.len() + 1 }
     put(mut p, slot, move value)
     let handle = std.hot.box_new(move p)
+    let members = std.BitSet.new()
+    let _ = members.set(slot)
     w.entries.push(Entry {
+        members: move members,
         handle,
         erase: { h, i => erase_slot<T>(h, i) },
         destroy: { h => std.hot.box_drop<Pool<T>>(h) },
     })
+}
+
+// Zero means unregistered. A typed Busy result still identifies a pool whose
+// values are borrowed by an outer query. Its membership is safe to read.
+priv fn pool_id<T: Component + std.Storable>(w: World) -> u64 {
+    let key = std.hot.box_key<Pool<T>>()
+    for i in 0..w.entries.len() {
+        match move std.hot.try_box_ticket(w.entries[i].handle, key) {
+            .Claimed(t) => {
+                let (lease, pool) = std.hot.box_open(move t)
+                std.hot.box_restore(move lease, move pool)
+                return i + 1
+            },
+            .Busy => return i + 1,
+            .Invalid => {},
+        }
+    }
+    0
 }

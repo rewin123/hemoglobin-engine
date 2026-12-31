@@ -104,3 +104,8 @@ pub fn Group.each<A: Component + std.Storable, B: Component + std.Storable>(
 ) {
     dense(mut g.primary.slice_mut(0, g.secondary.len()), g.secondary.view_of(), f)
 }
+
+@inline(always)
+priv fn dense<A, B>(mut left: [A], right: [B], f: (mut A, B) -> ()) {
+    for i in 0..right.len() { f(mut left[i], right[i]) }
+}

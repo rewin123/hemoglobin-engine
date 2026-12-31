@@ -13,8 +13,8 @@ blood run                  # корабль подбирает маяк на п�
 blood run hb.example.main  # здоровье героя растёт с 80 до 85
 ```
 
-Так выглядит [второй пример](examples/components.blood) после объявления
-`Health` и `Regen` с `@derive(hb.Component)`.
+Во [втором примере](examples/components.blood) компоненты игры `Health`, `Regen`
+и `Frozen` объявлены с `@derive(hb.Component)`. Лечение пропускает замороженных героев.
 
 ```blood
 let world = hb.World.new()
@@ -22,16 +22,45 @@ defer hb.World.close(move world)
 
 let hero = world.spawn((hb.Position { x: 0, y: 0 }, Health { hp: 80 }))
 let _ = world.insert(hero, Regen { amount: 5 })
-world.each<Health, Regen> { mut health, regen => health.hp += regen.amount }
-let hp = world.get<Health>(hero)
-let _ = world.remove<Regen>(hero)
+let _ = world.spawn((Health { hp: 25 }, Regen { amount: 2 }, Frozen {}))
+
+let heal = hb.Query<(hb.Mut<Health>, Regen), hb.Without<Frozen>> {}
+heal.each(mut world) { mut health, regen => health.hp += regen.amount }
+
+let frozen: Vec<hb.Entity> = []
+hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 ```
+
+## Запросы
+
+В `Query<D, F>` первый параметр задаёт аргументы обработчика, второй отбирает
+сущности. Фильтр можно опустить. Внутри `namespace hb` префикс `hb.` не нужен.
+
+| Запрос | Что получит обработчик |
+|---|---|
+| `Query<Entity>` | Идентификатор каждой живой сущности, включая пустые |
+| `Query<Entity, With<A>>` | Только идентификаторы сущностей с компонентом `A` |
+| `Query<A>` | Ссылку на `A` для чтения |
+| `Query<Mut<A>>` | Изменяемую ссылку на `A`. Вызов требует `each(mut world)` |
+| `Query<(A, Mut<B>), Without<C>>` | `A` для чтения и `B` для изменения у сущностей без `C` |
+| `Query<A, (With<B>, Without<C>)>` | `A`, если есть `B` и отсутствует `C` |
+| `Query<A, Or<With<B>, With<C>>>` | `A`, если есть хотя бы один из `B` и `C`. При двух совпадениях вызов один |
+
+Фильтры реализуют [трейт QueryRequst](src/ecs/query/filter.blood). Условия
+можно вкладывать друг в друга. При каждом `each` запрос заново находит пулы
+в переданном мире. `With` и `Without` проверяют биты присутствия без чтения значений.
+
+Можно запросить один компонент или пару разных типов. Для каждого компонента
+в паре режим `Mut` выбирается отдельно. Пара одинаковых типов даёт пустой результат.
+Пока обработчик держит ссылку на компонент, вложенный запрос может проверять
+его наличие, но повторно получить значение из того же пула нельзя.
 
 ## Карта проекта
 
 | Где | Что здесь меняем |
 |---|---|
-| [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood), [Bundle](src/ecs/bundle.blood) и [запросы](src/ecs/query.blood) |
+| [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood) и [Bundle](src/ecs/bundle.blood) |
+| [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |
 | [src/ecs/storage](src/ecs/storage/) | Реестр типов, плотные массивы, разреженные индексы и отдельная фиксированная группа |
 | [src/systems](src/systems/) | Системы движка и их компоненты, начиная с [движения](src/systems/motion.blood) |
 | [examples](examples/) | Небольшие запускаемые программы. Сюда же идут компоненты конкретной игры |
@@ -47,13 +76,14 @@ let _ = world.remove<Regen>(hero)
   Компонент должен владеть данными. `Copy` необязателен.
 - **Создание.** `spawn_empty()` создаёт пустую сущность. В `spawn` можно передать
   один компонент, пару, тройку или вложенные кортежи. Значения применяются слева
-  направо. Для повторного типа остаётся последнее значение.
+  направо. Для повторного типа остаётся последнее значение. Число слотов ограничено
+  `std.BitSet.MAX_BITS` (2³⁰ в Blood 0.0.28).
 - **Доступ.** `insert` добавляет или заменяет компонент. `get<T>` возвращает
   принадлежащую вызывающему коду копию в `Option<T>` и требует `std.Clone`.
   `remove<T>` отдаёт само значение. `despawn` удаляет все компоненты и освобождает слот.
   Идентификаторы локальны для мира. Поколение защищает от обращения к удалённой сущности.
-- **Запрос.** `each<A, B>` посещает сущности с обоими компонентами, изменяет A
-  и читает B. Типы должны различаться. Первый запрос к свободной паре выравнивает
+- **Запрос.** `world.each<A, B>` сокращает вызов `Query<(Mut<A>, B)> {}.each(mut world)`.
+  Первый запрос к свободной паре выравнивает
   общие строки в начале двух массивов. После структурных изменений следующий
   запрос перестраивает группу. Пересекающиеся пары используют разреженный индекс.
   Порядок обхода может меняться.
