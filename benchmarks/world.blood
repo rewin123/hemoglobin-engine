@@ -1,0 +1,100 @@
+namespace lab
+
+@derive(Copy, Eq, Show)
+priv enum Layout { Archetype, Sparse, Grouped, Bitset }
+
+@derive(Copy, Eq)
+priv struct Pair { x: i64, y: i64 }
+priv const ZERO: Pair = Pair { x: 0, y: 0 }
+priv const MOVING: u64 = 1 << 20
+
+priv struct World {
+    layout: Layout
+    arch: Archetypes
+    pools: Pools = Pools {}
+}
+
+priv fn create(layout: Layout, tags: u64) -> World {
+    let w = World { layout, arch: Archetypes { by_mask: Map.new() } }
+    for _ in 0..tags {
+        if layout == .Bitset { w.pools.bits.push(std.BitSet.new()) }
+        else if layout != .Archetype { w.pools.tags.push(Index {}) }
+    }
+    w
+}
+
+// Benchmark handles are dense, monotonically issued IDs. Only live IDs are queried.
+priv fn spawn(mut w: World, id: u64, mask: u64, p: Pair, v: Pair) {
+    if w.layout == .Archetype {
+        place(mut w.arch, id, mask, p, v)
+        return
+    }
+    append(mut w.pools.positions, id)
+    w.pools.pos.push(p)
+    if (mask & MOVING) != 0 {
+        toggle_velocity(mut w.pools, w.layout != .Sparse, id, v)
+    }
+    let tags = mask & (MOVING - 1)
+    while tags != 0 {
+        toggle_tag(mut w.pools, w.layout == .Bitset, id, tags.trailing_zeros())
+        tags = tags & (tags - 1)
+    }
+}
+
+priv fn despawn(mut w: World, id: u64) {
+    if w.layout == .Archetype {
+        let loc = w.arch.locations[id]
+        detach(mut w.arch, loc)
+        w.arch.locations[id].row = std.u64.MAX
+        return
+    }
+    if row(w.pools.velocities, id) != 0 { toggle_velocity(mut w.pools, w.layout != .Sparse, id, ZERO) }
+    for set in mut w.pools.bits { let _ = set.clear(id) }
+    for tag in mut w.pools.tags {
+        if row(tag, id) != 0 { erase(mut tag, id) }
+    }
+    let r = w.pools.positions.rows[id] - 1
+    erase(mut w.pools.positions, id)
+    let _ = w.pools.pos.swap_remove(r) ?? ZERO
+}
+
+priv fn flip(mut w: World, id: u64, flag: u64, v: Pair) {
+    if w.layout == .Archetype { migrate(mut w.arch, id, flag, v) }
+    else if flag == MOVING { toggle_velocity(mut w.pools, w.layout != .Sparse, id, v) }
+    else { toggle_tag(mut w.pools, w.layout == .Bitset, id, flag.trailing_zeros()) }
+}
+
+@inline(always)
+priv fn advance(mut p: Pair, v: Pair) {
+    p.x += v.x
+    p.y += v.y
+}
+
+priv fn integrate(mut pos: Vec<Pair>, vel: Vec<Pair>) {
+    for i in 0..vel.len() { advance(mut pos[i], vel[i]) }
+}
+
+priv fn tick(mut w: World, filtered: bool) {
+    if w.layout == .Archetype {
+        if filtered { run_tables(mut w.arch.tables, w.arch.filtered) }
+        else { run_tables(mut w.arch.tables, w.arch.moving) }
+    } else if filtered {
+        if w.layout == .Bitset { bit_move(mut w.pools) }
+        else { filtered_move(mut w.pools, w.layout == .Grouped) }
+    } else if w.layout == .Sparse { sparse_move(mut w.pools) }
+    else { integrate(mut w.pools.pos, w.pools.vel) }
+}
+
+priv fn position(w: World, id: u64) -> Pair {
+    if w.layout == .Archetype {
+        let loc = w.arch.locations[id]
+        w.arch.tables[loc.table].pos[loc.row]
+    } else { w.pools.pos[w.pools.positions.rows[id] - 1] }
+}
+
+priv fn current_velocity(w: World, id: u64) -> Pair {
+    if w.layout == .Archetype {
+        let loc = w.arch.locations[id]
+        w.arch.tables[loc.table].vel[loc.row]
+    } else { w.pools.vel[w.pools.velocities.rows[id] - 1] }
+}

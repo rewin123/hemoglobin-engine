@@ -1,0 +1,38 @@
+namespace lab
+
+// Logical payload relocated, not CPU bus traffic. Excludes IDs, indices, new data
+// and allocator growth. Replay avoids instrumentation inside the timed loops.
+priv fn moved_pairs(w: World, op: Change) -> u64 {
+    if w.layout == .Archetype {
+        let loc = w.arch.locations[op.id]
+        let table = w.arch.tables[loc.table]
+        let carry: u64 = if op.flag == MOVING { 1 } else { 2 }
+        if loc.row + 1 == table.ids.len() { return carry }
+        // Fill the vacated row with the previous last entity.
+        return carry + (if (table.mask & MOVING) == 0 { 1 } else { 2 })
+    }
+    if op.flag != MOVING { return 0 }
+    let slot = row(w.pools.velocities, op.id)
+    let n = w.pools.vel.len()
+    if slot == 0 {
+        if w.layout != .Sparse && w.pools.positions.rows[op.id] != n + 1 { return 2 }
+        return 0
+    }
+    if slot == n { return 0 }
+    // Removing velocity fills a hole. A group also swaps two positions.
+    if w.layout == .Sparse { 1 } else { 3 }
+}
+
+priv fn relocation_bytes(layout: Layout, scene: Scene, n: u64, frames: u64, warm: u64) -> u64 {
+    let w = create(layout, tag_count(scene))
+    populate(mut w, scene, n)
+    let ops = trace(scene, n, frames + warm)
+    let skip = warm * (ops.len() / (frames + warm))
+    let pairs: u64 = 0
+    for i in 0..ops.len() {
+        let op = ops[i]
+        if i >= skip { pairs += moved_pairs(w, op) }
+        flip(mut w, op.id, op.flag, velocity(op.id))
+    }
+    pairs * std.mem.size_of<Pair>()
+}

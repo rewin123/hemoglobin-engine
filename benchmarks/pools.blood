@@ -1,0 +1,120 @@
+namespace lab
+
+// A one-based reverse index reserves zero for a missing component.
+priv struct Index {
+    ids: Vec<u64> = []
+    rows: Vec<u64> = []
+}
+
+priv fn row(pool: Index, id: u64) -> u64 {
+    if id < pool.rows.len() { pool.rows[id] } else { 0 }
+}
+
+priv fn append(mut pool: Index, id: u64) {
+    if pool.rows.len() <= id {
+        let need = id + 1
+        pool.rows.reserve(need - pool.rows.len())
+        while pool.rows.len() < need { pool.rows.push(0) }
+    }
+    pool.ids.push(id)
+    pool.rows[id] = pool.ids.len()
+}
+
+priv fn erase(mut pool: Index, id: u64) {
+    let i = pool.rows[id] - 1
+    let _ = pool.ids.swap_remove(i) ?? std.u64.MAX
+    pool.rows[id] = 0
+    if i < pool.ids.len() {
+        let moved = pool.ids[i]
+        pool.rows[moved] = i + 1
+    }
+}
+
+priv struct Pools {
+    positions: Index = Index {}
+    velocities: Index = Index {}
+    pos: Vec<Pair> = []
+    vel: Vec<Pair> = []
+    tags: Vec<Index> = []
+    bits: Vec<std.BitSet> = []
+}
+
+// In a group the leading positions have the same order as the velocity pool.
+priv fn swap_positions(mut s: Pools, i: u64, j: u64) {
+    if i == j { return }
+    s.pos.swap(i, j)
+    s.positions.ids.swap(i, j)
+    let a = s.positions.ids[i]
+    let b = s.positions.ids[j]
+    s.positions.rows[a] = i + 1
+    s.positions.rows[b] = j + 1
+}
+
+priv fn toggle_velocity(mut s: Pools, grouped: bool, id: u64, v: Pair) {
+    let slot = row(s.velocities, id)
+    let end = s.vel.len()
+    if slot == 0 {
+        let current = s.positions.rows[id] - 1
+        if grouped { swap_positions(mut s, current, end) }
+        append(mut s.velocities, id)
+        s.vel.push(v)
+    } else {
+        if grouped { swap_positions(mut s, slot - 1, end - 1) }
+        erase(mut s.velocities, id)
+        let _ = s.vel.swap_remove(slot - 1) ?? ZERO
+    }
+}
+
+priv fn toggle_tag(mut s: Pools, bits: bool, id: u64, tag: u64) {
+    if bits {
+        let _ = s.bits[tag].toggle(id)
+    } else if row(s.tags[tag], id) == 0 {
+        append(mut s.tags[tag], id)
+    } else {
+        erase(mut s.tags[tag], id)
+    }
+}
+
+priv fn sparse_move(mut s: Pools) {
+    for i in 0..s.vel.len() {
+        let p = s.positions.rows[s.velocities.ids[i]] - 1
+        advance(mut s.pos[p], s.vel[i])
+    }
+}
+
+// Iterate the smaller candidate set. All filtered scenarios use tag 0 and exclude 1,2.
+priv fn filtered_move(mut s: Pools, grouped: bool) {
+    if s.tags[0].ids.len() < s.vel.len() {
+        for id in s.tags[0].ids {
+            let slot = row(s.velocities, id)
+            if slot == 0 || row(s.tags[1], id) != 0 || row(s.tags[2], id) != 0 { continue }
+            let p = if grouped { slot - 1 } else { s.positions.rows[id] - 1 }
+            advance(mut s.pos[p], s.vel[slot - 1])
+        }
+    } else {
+        for i in 0..s.vel.len() {
+            let id = s.velocities.ids[i]
+            if row(s.tags[0], id) != 0 && row(s.tags[1], id) == 0 && row(s.tags[2], id) == 0 {
+                let p = if grouped { i } else { s.positions.rows[id] - 1 }
+                advance(mut s.pos[p], s.vel[i])
+            }
+        }
+    }
+}
+
+priv fn word(set: std.BitSet, i: u64) -> u64 {
+    if i < set.word_len() { set.words()[i] } else { 0 }
+}
+
+priv fn bit_move(mut s: Pools) {
+    for i in 0..s.bits[0].word_len() {
+        let exclude = word(s.bits[1], i) | word(s.bits[2], i)
+        let hits = word(s.bits[0], i) & (exclude ^ std.u64.MAX)
+        while hits != 0 {
+            let id = i * 64 + hits.trailing_zeros()
+            let slot = row(s.velocities, id)
+            if slot != 0 { advance(mut s.pos[slot - 1], s.vel[slot - 1]) }
+            hits = hits & (hits - 1)
+        }
+    }
+}

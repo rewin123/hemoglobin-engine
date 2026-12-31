@@ -1,0 +1,104 @@
+namespace lab
+
+@derive(Copy, Eq)
+priv enum Scene {
+    Dense, Rare, Filter, Churn(u64), Tags, Repack, Fragment, FragmentQuery, Lifecycle, Serial, Parallel
+}
+
+priv fn tag_count(scene: Scene) -> u64 {
+    match scene {
+        .Fragment | .FragmentQuery => 20,
+        .Filter | .Churn(_) | .Tags => 6,
+        _ => 0,
+    }
+}
+
+priv fn velocity(id: u64) -> Pair {
+    Pair { x: (id % 19).to_i64() - 9, y: (id % 23).to_i64() - 11 }
+}
+
+priv fn populate(mut w: World, scene: Scene, n: u64) {
+    let tags = (1u64 << tag_count(scene)) - 1
+    for id in 0..n {
+        let random = std.rand.splitmix_word(879, id)
+        let moving = if scene == .Rare { id % 20 == 0 }
+            else if scene == .Repack { id % 2 == 0 }
+            else { true }
+        let mask = (random & tags) | (if moving { MOVING } else { 0 })
+        let p = Pair { x: id.to_i64(), y: (id % 31).to_i64() }
+        spawn(mut w, id, mask, p, velocity(id))
+    }
+}
+
+@derive(Copy)
+priv struct Change { id: u64, flag: u64 }
+
+// One deterministic stream per trial, generated outside the timed section.
+priv fn trace(scene: Scene, n: u64, frames: u64) -> Vec<Change> {
+    let out: Vec<Change> = []
+    let rate: u64 = match scene {
+        .Churn(per_thousand) => per_thousand,
+        .Tags | .Repack => 100,
+        _ => 0,
+    }
+    if rate > 0 {
+        let count = (n * rate / 1000) * frames
+        out.reserve(count)
+        let rng = std.rand.seeded(4201)
+        for _ in 0..count {
+            let id = rng.below(n)
+            let flag = if scene == .Repack { MOVING } else { 1u64 << rng.below(6) }
+            out.push(Change { id, flag })
+        }
+    }
+    out
+}
+
+priv fn step(mut w: World, scene: Scene, ops: Vec<Change>, from: u64, count: u64) {
+    for i in from..(from + count) {
+        let op = ops[i]
+        flip(mut w, op.id, op.flag, velocity(op.id))
+    }
+    if scene == .Tags { return }
+    tick(mut w, scene == .Filter || scene is .Churn(_) || scene == .FragmentQuery)
+}
+
+// Hash state in entity order, independent of row and table permutations.
+priv fn signature(w: World, id: u64) -> u64 {
+    if w.layout == .Archetype { return w.arch.tables[w.arch.locations[id].table].mask }
+    let mask: u64 = if row(w.pools.velocities, id) > 0 { MOVING } else { 0 }
+    for i in 0..w.pools.tags.len() {
+        if row(w.pools.tags[i], id) != 0 { mask = mask | (1u64 << i) }
+    }
+    for i in 0..w.pools.bits.len() {
+        if w.pools.bits[i].get(id) { mask = mask | (1u64 << i) }
+    }
+    mask
+}
+
+@overflow(wrap)
+priv fn digest(w: World, n: u64) -> u64 {
+    let acc: u64 = 17
+    for id in 0..n {
+        let p = position(w, id)
+        acc = acc * 1000003 + (p.x + 1000000).to_u64()
+        acc = acc * 1000003 + (p.y + 1000000).to_u64()
+        let mask = signature(w, id)
+        acc = acc * 1000003 + mask
+        if (mask & MOVING) != 0 {
+            let v = current_velocity(w, id)
+            acc = acc * 1000003 + (v.x + 1000000).to_u64()
+            acc = acc * 1000003 + (v.y + 1000000).to_u64()
+        }
+    }
+    acc
+}
+
+priv fn layout_for(index: u64) -> Layout {
+    match index {
+        0 => .Archetype,
+        1 => .Sparse,
+        2 => .Grouped,
+        _ => .Bitset,
+    }
+}

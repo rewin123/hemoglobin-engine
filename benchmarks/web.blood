@@ -1,0 +1,36 @@
+namespace lab
+
+// Persistent WASM world. JavaScript supplies a reusable buffer for one XY batch.
+@export("start")
+pub fn start(backend: u32, count: u32) -> u64 {
+    if backend >= 4 { return 0 }
+    let w = create(layout_for(backend.to_u64()), 0)
+    populate(mut w, .Dense, count.to_u64())
+    std.hot.try_box_new(move w).unwrap_or(0)
+}
+
+priv fn write_frame(w: World, mut out: [i32]) {
+    for i in 0..(out.len() / 2) {
+        let p = position(w, i)
+        out[i * 2] = p.x.to_i32()
+        out[i * 2 + 1] = p.y.to_i32()
+    }
+}
+
+@export("frame")
+pub fn frame(handle: u64, mut out: [i32]) -> bool {
+    let .Some(w) = std.hot.try_box_take<World>(handle) else { return false }
+    let n = if w.layout == .Archetype { w.arch.locations.len() } else { w.pools.pos.len() }
+    if out.len() != n * 2 {
+        let _ = std.hot.try_box_put(handle, move w)
+        return false
+    }
+    tick(mut w, false)
+    write_frame(w, mut out)
+    std.hot.try_box_put(handle, move w).is_none()
+}
+
+@export("stop")
+pub fn stop(handle: u64) -> bool {
+    std.hot.try_box_drop<World>(handle)
+}

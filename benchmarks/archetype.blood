@@ -1,0 +1,71 @@
+namespace lab
+
+// One table per exact signature. Cache both query plans as tables appear.
+priv struct Table {
+    mask: u64
+    ids: Vec<u64> = []
+    pos: Vec<Pair> = []
+    vel: Vec<Pair> = []
+}
+
+@derive(Copy)
+priv struct Location { table: u64, row: u64 }
+
+priv struct Archetypes {
+    by_mask: Map<u64, u64>
+    tables: Vec<Table> = []
+    locations: Vec<Location> = []
+    moving: Vec<u64> = []
+    filtered: Vec<u64> = []
+}
+
+priv fn table_index(mut a: Archetypes, mask: u64) -> u64 {
+    if a.by_mask.lookup(mask) is .Some(i) { return i }
+    let i = a.tables.len()
+    a.tables.push(Table { mask })
+    a.by_mask.insert(mask, i)
+    if (mask & MOVING) != 0 {
+        a.moving.push(i)
+        if (mask & 7) == 1 { a.filtered.push(i) }
+    }
+    i
+}
+
+priv fn place(mut a: Archetypes, id: u64, mask: u64, p: Pair, v: Pair) {
+    let t = table_index(mut a, mask)
+    let loc = Location { table: t, row: a.tables[t].ids.len() }
+    if id == a.locations.len() { a.locations.push(loc) }
+    else { a.locations[id] = loc }
+    a.tables[t].ids.push(id)
+    a.tables[t].pos.push(p)
+    if (mask & MOVING) != 0 { a.tables[t].vel.push(v) }
+}
+
+priv fn detach(mut a: Archetypes, loc: Location) {
+    let t = loc.table
+    let r = loc.row
+    let _ = a.tables[t].ids.swap_remove(r) ?? std.u64.MAX
+    let _ = a.tables[t].pos.swap_remove(r) ?? ZERO
+    if (a.tables[t].mask & MOVING) != 0 {
+        let _ = a.tables[t].vel.swap_remove(r) ?? ZERO
+    }
+    if r < a.tables[t].ids.len() {
+        let swapped = a.tables[t].ids[r]
+        a.locations[swapped] = loc
+    }
+}
+
+priv fn migrate(mut a: Archetypes, id: u64, flag: u64, new_velocity: Pair) {
+    let loc = a.locations[id]
+    let old = a.tables[loc.table].mask
+    let p: Pair = a.tables[loc.table].pos[loc.row]
+    let v: Pair = if (old & MOVING) != 0 { a.tables[loc.table].vel[loc.row] } else { new_velocity }
+    detach(mut a, loc)
+    place(mut a, id, old ^ flag, p, v)
+}
+
+priv fn run_tables(mut tables: Vec<Table>, plan: Vec<u64>) {
+    for i in plan {
+        integrate(mut tables[i].pos, tables[i].vel)
+    }
+}

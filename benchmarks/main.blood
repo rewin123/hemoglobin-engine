@@ -1,0 +1,159 @@
+namespace lab
+
+@derive(Copy)
+priv struct Sample { ns: u64, allocs: u64, bytes: u64 }
+
+priv fn counters() -> Sample {
+    Sample { ns: std.perf.now_ns(), allocs: std.perf.heap_allocs(), bytes: std.perf.heap_bytes() }
+}
+
+priv fn since(start: Sample) -> Sample {
+    let end = counters()
+    Sample { ns: end.ns - start.ns, allocs: end.allocs - start.allocs, bytes: end.bytes - start.bytes }
+}
+
+priv struct Trial {
+    samples: Vec<Sample>
+    setup: Sample
+    checksum: u64
+    tables: u64
+}
+
+priv fn simulate(layout: Layout, scene: Scene, n: u64, frames: u64, warm: u64) -> Trial {
+    let ops = trace(scene, n, frames + warm)
+    let count = ops.len() / (frames + warm)
+    let samples = Vec.with_capacity<Sample>(frames)
+    let start = counters()
+    let w = create(layout, tag_count(scene))
+    populate(mut w, scene, n)
+    let setup = since(start)
+    for i in 0..(frames + warm) {
+        let before = counters()
+        step(mut w, scene, ops, i * count, count)
+        let sample = since(before)
+        if i >= warm { samples.push(sample) }
+    }
+    Trial { samples, setup, checksum: digest(w, n), tables: w.arch.tables.len() }
+}
+
+// Time a full lifetime, including fresh storage and its destruction.
+priv fn lifecycle(layout: Layout, n: u64, order: Vec<u64>) -> u64 {
+    let w = create(layout, 0)
+    populate(mut w, .Lifecycle, n)
+    let acc: u64 = 0
+    for id in order {
+        acc += position(w, id).x.to_u64()
+        despawn(mut w, id)
+    }
+    acc
+}
+
+priv fn recycle(layout: Layout, n: u64, frames: u64, warm: u64) -> Trial {
+    let order = Vec.with_capacity<u64>(n)
+    for i in 0..n { order.push(i) }
+    let rng = std.rand.seeded(123)
+    rng.shuffle(mut order.slice_mut(0, n))
+    let samples = Vec.with_capacity<Sample>(frames)
+    let checksum: u64 = 0
+    for i in 0..(frames + warm) {
+        let start = counters()
+        let result = lifecycle(layout, n, order)
+        let sample = since(start)
+        checksum += result
+        if i >= warm { samples.push(sample) }
+    }
+    Trial { samples, setup: Sample { ns: 0, allocs: 0, bytes: 0 }, checksum, tables: 0 }
+}
+
+// Four movement shards and four independent gravity shards, all with the same size.
+priv struct Job { world: World, gravity: bool }
+
+priv fn gravity(mut velocities: Vec<Pair>) {
+    for v in mut velocities { v.y -= 1 }
+}
+
+priv fn run_shards(mut shards: [Job]) {
+    for job in mut shards {
+        if !job.gravity {
+            tick(mut job.world, false)
+        } else if job.world.layout == .Archetype {
+            for table in mut job.world.arch.tables { gravity(mut table.vel) }
+        } else { gravity(mut job.world.pools.vel) }
+    }
+}
+
+priv fn sharded(layout: Layout, parallel: bool, n: u64, frames: u64, warm: u64) -> Trial needs { std.tasks.Tasks } {
+    let samples = Vec.with_capacity<Sample>(frames)
+    let start = counters()
+    let worlds: Vec<Job> = []
+    for i in 0..8 {
+        let w = create(layout, 0)
+        populate(mut w, .Dense, n / 8)
+        worlds.push(Job { world: move w, gravity: i >= 4 })
+    }
+    let setup = since(start)
+    for i in 0..(frames + warm) {
+        let before = counters()
+        if parallel {
+            std.tasks.par_for_chunks_mut(mut worlds.slice_mut(0, 8), 1) { _, mut chunk =>
+                run_shards(mut chunk)
+            }
+        } else { run_shards(mut worlds.slice_mut(0, 8)) }
+        let sample = since(before)
+        if i >= warm { samples.push(sample) }
+    }
+    let checksum: u64 = 0
+    for job in worlds { checksum = checksum.wrapping_add(digest(job.world, n / 8)) }
+    Trial { samples, setup, checksum, tables: worlds[0].world.arch.tables.len() * 8 }
+}
+
+priv fn report(t: Trial) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let output = "${t.checksum},${t.tables},${t.setup.ns},${t.setup.allocs},${t.setup.bytes}\n"
+    for s in t.samples { output.push("${s.ns},${s.allocs},${s.bytes}\n") }
+    std.sys.Stdio.write_out(output)?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 4 && args.len() != 5 { return 2 }
+    let backend = std.num.parse_u64(args[0]) ?? 4
+    let scene: Scene = match args[1] {
+        "dense" => Scene.Dense,
+        "rare" => .Rare,
+        "filter" => .Filter,
+        "churn_100" => .Churn(1),
+        "churn_500" => .Churn(5),
+        "churn_1000" => .Churn(10),
+        "churn_1500" => .Churn(15),
+        "churn_2000" => .Churn(20),
+        "churn_5000" => .Churn(50),
+        "churn" => .Churn(100),
+        "tags" => .Tags,
+        "repack" => .Repack,
+        "fragment" => .Fragment,
+        "fragment_query" => .FragmentQuery,
+        "lifecycle" => .Lifecycle,
+        "serial" => .Serial,
+        "parallel" => .Parallel,
+        _ => { return 2 },
+    }
+    let n = std.num.parse_u64(args[2]) ?? 0
+    let frames = std.num.parse_u64(args[3]) ?? 0
+    if n == 0 || frames == 0 || backend > 3 { return 2 }
+    let layout = layout_for(backend)
+    let warm: u64 = 8
+    if args.len() == 5 {
+        if args[4] != "traffic" { return 2 }
+        let bytes = relocation_bytes(layout, scene, n, frames, warm)
+        std.sys.Stdio.write_out("$bytes\n")?
+        return 0
+    }
+    if scene == .Parallel || scene == .Serial {
+        if n % 8 != 0 { return 2 }
+        provide { std.tasks.PoolTasks } {
+            report(sharded(layout, scene == .Parallel, n, frames, warm))?
+        }
+    } else if scene == .Lifecycle { report(recycle(layout, n, frames, warm))? }
+    else { report(simulate(layout, scene, n, frames, warm))? }
+    0
+}

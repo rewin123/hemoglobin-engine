@@ -1,0 +1,81 @@
+namespace lab
+
+priv fn check_rows(w: World, n: u64) {
+    if w.layout == .Archetype {
+        let count: u64 = 0
+        for table in w.arch.tables {
+            count += table.ids.len()
+            assert table.pos.len() == table.ids.len()
+            assert table.vel.len() == (if (table.mask & MOVING) != 0 { table.ids.len() } else { 0 })
+            for i in 0..table.ids.len() {
+                let loc = w.arch.locations[table.ids[i]]
+                assert loc.row == i
+                assert w.arch.tables[loc.table].mask == table.mask
+            }
+        }
+        assert count == n
+    } else {
+        assert w.pools.pos.len() == n
+        for i in 0..n { assert row(w.pools.positions, w.pools.positions.ids[i]) == i + 1 }
+        for i in 0..w.pools.vel.len() {
+            let id = w.pools.velocities.ids[i]
+            assert row(w.pools.velocities, id) == i + 1
+            if w.layout != .Sparse { assert w.pools.positions.ids[i] == id }
+        }
+    }
+}
+
+test "all stores agree with a per-entity model through mixed migrations and deletion" {
+    for backend in 0..4 {
+        let w = create(layout_for(backend), 20)
+        let n: u64 = 131
+        let masks = Vec.filled(n, MOVING)
+        let points = Vec.filled(n, ZERO)
+        for id in 0..n { spawn(mut w, id, MOVING, ZERO, velocity(id)) }
+        let rng = std.rand.seeded(42)
+        for frame in 0..80 {
+            for _ in 0..41 {
+                let id = rng.below(n)
+                let flag = if rng.below(3) == 0 { MOVING } else { 1u64 << rng.below(20) }
+                flip(mut w, id, flag, velocity(id))
+                masks[id] = masks[id] ^ flag
+            }
+            let filtered = frame % 2 == 0
+            tick(mut w, filtered)
+            check_rows(w, n)
+            for id in 0..n {
+                if (masks[id] & MOVING) != 0 && (!filtered || (masks[id] & 7) == 1) {
+                    let v = velocity(id)
+                    points[id].x += v.x
+                    points[id].y += v.y
+                }
+                assert position(w, id) == points[id]
+                assert signature(w, id) == masks[id]
+            }
+        }
+        for i in 0..n {
+            let id = (i * 37) % n
+            despawn(mut w, id)
+            check_rows(w, n - i - 1)
+            if backend > 0 {
+                assert row(w.pools.positions, id) == 0
+                assert signature(w, id) == 0
+            }
+        }
+    }
+}
+
+test "identical traces for dense sparse and fragmented scenes" {
+    for scene in [Scene.Dense, .Rare, .Filter, .Fragment, .FragmentQuery, .Repack, .Churn(100), .Tags] {
+        let ops = trace(scene, 400, 4)
+        let expected: u64 = 0
+        for b in 0..4 {
+            let w = create(layout_for(b), tag_count(scene))
+            populate(mut w, scene, 400)
+            let len = ops.len() / 4
+            for i in 0..4 { step(mut w, scene, ops, i * len, len) }
+            if b == 0 { expected = digest(w, 400) }
+            assert digest(w, 400) == expected
+        }
+    }
+}
