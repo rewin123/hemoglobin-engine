@@ -3,3 +3,33 @@ namespace hb
 /// Handles belong to one world. Reusing a slot changes its generation.
 @derive(Copy, Eq, std.Hash)
 pub struct Entity { priv slot: u64, priv generation: u64 }
+
+// Shared by statically typed worlds and runtime-defined component pools.
+priv struct Entities {
+    generations: Vec<u64> = []
+    free: Vec<u64> = []
+}
+
+priv fn entity_alive(w: Entities, e: Entity) -> bool {
+    e.slot < w.generations.len() && w.generations[e.slot] == e.generation
+}
+
+/// Even generations are live. Odd generations are vacant, MAX is retired.
+priv fn allocate_entity(mut w: Entities) -> Entity
+    requires w.free.len() != 0 || w.generations.len() < std.BitSet.MAX_BITS {
+    let slot = w.free.try_pop() ?? w.generations.len()
+    if slot == w.generations.len() { w.generations.push(0) }
+    else { w.generations[slot] += 1 }
+    Entity { slot, generation: w.generations[slot] }
+}
+
+priv fn release_entity(mut w: Entities, e: Entity) {
+    w.generations[e.slot] += 1
+    if w.generations[e.slot] != std.u64.MAX { w.free.push(e.slot) }
+}
+
+priv fn live_entity(entities: Entities, slot: u64) -> Option<Entity> {
+    if slot >= entities.generations.len() { return .None }
+    let generation = entities.generations[slot]
+    if generation % 2 == 0 { .Some(Entity { slot, generation }) } else { .None }
+}

@@ -7,3 +7,5 @@
 *.o
 *.obj
 /hb
+/web/node_modules/
+/web/dist/

@@ -1,0 +1,133 @@
+namespace hb
+
+// The JS adapter assigns one pool per component identity. Only its schema knows
+// the field types. A tag has zero words but still participates in membership.
+@derive(Component)
+priv struct WebFields { words: Vec<u32> }
+
+priv struct WebColumn {
+    width: u64
+    pool: Pool<WebFields>
+}
+
+// Keep only data in the persistent handle. Unlike native Entry, these homogeneous
+// pools need no per-type function pointers, which cannot cross std.hot calls.
+priv struct WebWorld {
+    entities: Entities = Entities {}
+    columns: Vec<WebColumn> = []
+}
+
+@export("hb_new")
+pub fn web_new() -> u64 { std.hot.box_new(WebWorld {}) }
+
+@export("hb_close")
+pub fn web_close(handle: u64) -> bool { std.hot.try_box_drop<WebWorld>(handle) }
+
+@export("hb_register")
+pub fn web_register(handle: u64, width: u32) -> u32 {
+    std.hot.with_box_mut<WebWorld, u32>(handle) { mut w =>
+        let id = w.columns.len()
+        w.columns.push(WebColumn { width: width.to_u64(), pool: Pool<WebFields> { id: id + 1 } })
+        id.to_u32()
+    }
+}
+
+// Slot numbers stay inside the adapter. It checks JS entity identity on every
+// public operation. No structural changes are allowed during a query batch.
+@export("hb_spawn")
+pub fn web_spawn(handle: u64) -> u32 {
+    std.hot.with_box_mut<WebWorld, u32>(handle) { mut w =>
+        let e = allocate_entity(mut w.entities)
+        e.slot.to_u32()
+    }
+}
+
+@export("hb_despawn")
+pub fn web_despawn(handle: u64, index: u32) -> bool {
+    std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
+        let .Some(e) = live_entity(w.entities, index.to_u64()) else { return false }
+        for col in mut w.columns { let _ = take(mut col.pool, e.slot) }
+        release_entity(mut w.entities, e)
+        true
+    }
+}
+
+@export("hb_remove")
+pub fn web_remove(handle: u64, index: u32, kind: u32) -> bool {
+    std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
+        if kind.to_u64() >= w.columns.len() { return false }
+        take(mut w.columns[kind.to_u64()].pool, index.to_u64()).is_some()
+    }
+}
+
+priv fn web_matches(w: WebWorld, slot: u64, ids: [u32], required: u64) -> bool {
+    for i in 0..ids.len() {
+        let present = row(w.columns[ids[i].to_u64()].pool, slot) != 0
+        if present != (i < required) { return false }
+    }
+    true
+}
+
+// The first required IDs must be present. The rest must be absent.
+@export("hb_query")
+pub fn web_query(handle: u64, ids: [u32], required: u32, mut out: [u32]) -> u32 {
+    std.hot.with_box<WebWorld, u32>(handle) { w =>
+        if required.to_u64() > ids.len() { return std.u32.MAX }
+        for id in ids { if id.to_u64() >= w.columns.len() { return std.u32.MAX } }
+        let count: u64 = 0
+        for slot in 0..w.entities.generations.len() {
+            if live_entity(w.entities, slot).is_none() { continue }
+            if web_matches(w, slot, ids, required.to_u64()) {
+                if count == out.len() { return std.u32.MAX }
+                out[count] = slot.to_u32()
+                count += 1
+            }
+        }
+        count.to_u32()
+    }
+}
+
+@export("hb_read")
+pub fn web_read(handle: u64, kind: u32, slots: [u32], mut values: [u32]) -> bool {
+    std.hot.with_box<WebWorld, bool>(handle) { w =>
+        if kind.to_u64() >= w.columns.len() { return false }
+        let col = w.columns[kind.to_u64()]
+        if values.len() != slots.len() * col.width { return false }
+        for i in 0..slots.len() {
+            let at = row(col.pool, slots[i].to_u64())
+            if at == 0 { return false }
+            for j in 0..col.width {
+                values[i * col.width + j] = col.pool.values[at - 1].words[j]
+            }
+        }
+        true
+    }
+}
+
+priv fn write_fields(mut col: WebColumn, slots: [u32], values: [u32]) {
+    for i in 0..slots.len() {
+        let slot = slots[i].to_u64()
+        let at = row(col.pool, slot)
+        if at == 0 {
+            let words = values[i * col.width..(i + 1) * col.width].to_vec()
+            put(mut col.pool, slot, WebFields { words: move words })
+        } else {
+            for j in 0..col.width {
+                col.pool.values[at - 1].words[j] = values[i * col.width + j]
+            }
+        }
+    }
+}
+
+@export("hb_write")
+pub fn web_write(handle: u64, kind: u32, slots: [u32], values: [u32]) -> bool {
+    std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
+        if kind.to_u64() >= w.columns.len() { return false }
+        if values.len() != slots.len() * w.columns[kind.to_u64()].width { return false }
+        for index in slots {
+            if live_entity(w.entities, index.to_u64()).is_none() { return false }
+        }
+        write_fields(mut w.columns[kind.to_u64()], slots, values)
+        true
+    }
+}

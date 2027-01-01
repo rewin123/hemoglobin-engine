@@ -21,10 +21,9 @@ pub trait SystemWrite<T> {
 impl<F: QueryRequst> SystemEntities for SystemQuery<Entity, F> {
     fn each(q: SystemQuery<Entity, F>, visit: Entity -> ()) {
         let filter = prepare<F>(q.world)
-        for slot in 0..q.world.generations.len() {
-            let generation = q.world.generations[slot]
-            if generation % 2 == 0 && filter.matches(q.world, slot) {
-                visit(Entity { slot, generation })
+        for slot in 0..q.world.entities.generations.len() {
+            if live_entity(q.world.entities, slot) is .Some(e) {
+                if filter.matches(q.world, slot) { visit(e) }
             }
         }
     }

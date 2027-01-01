@@ -4,8 +4,7 @@ namespace hb
 pub linear struct World {
     priv pin: std.Pinned = std.Pinned {}
     priv entries: Vec<Entry> = []
-    priv generations: Vec<u64> = []
-    priv free: Vec<u64> = []
+    priv entities: Entities = Entities {}
 }
 
 pub fn World.new() -> World { World {} }
@@ -15,18 +14,9 @@ pub fn World.close(move w: World) {
     for entry in entries { (entry.destroy)(entry.handle) }
 }
 
-pub fn World.alive(w: World, e: Entity) -> bool {
-    e.slot < w.generations.len() && w.generations[e.slot] == e.generation
-}
+pub fn World.alive(w: World, e: Entity) -> bool { entity_alive(w.entities, e) }
 
-/// Even generations are live. Odd generations are vacant, MAX is retired.
-pub fn World.spawn_empty(mut w: World) -> Entity
-    requires w.free.len() != 0 || w.generations.len() < std.BitSet.MAX_BITS {
-    let slot = w.free.try_pop() ?? w.generations.len()
-    if slot == w.generations.len() { w.generations.push(0) }
-    else { w.generations[slot] += 1 }
-    Entity { slot, generation: w.generations[slot] }
-}
+pub fn World.spawn_empty(mut w: World) -> Entity { allocate_entity(mut w.entities) }
 
 pub fn World.spawn<T: Bundle>(mut w: World, move bundle: T) -> Entity {
     let e = w.spawn_empty()
@@ -39,8 +29,7 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
     for entry in mut w.entries {
         if entry.members.clear(e.slot) { (entry.erase)(entry.handle, e.slot) }
     }
-    w.generations[e.slot] += 1
-    if w.generations[e.slot] != std.u64.MAX { w.free.push(e.slot) }
+    release_entity(mut w.entities, e)
     true
 }
 

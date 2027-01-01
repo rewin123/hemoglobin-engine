@@ -44,7 +44,7 @@ test "recycled slots reject old handles and bound index growth" {
         assert w.velocity(fresh) == .Some(Velocity { dx: 1, dy: 0 })
         assert w.despawn(fresh)
     }
-    assert w.generations.len() == 1
+    assert w.entities.generations.len() == 1
 }
 
 test "spawn accepts nested bundles and attaches identical layouts as distinct types" {

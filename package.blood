@@ -2,5 +2,6 @@ Package {
     name: "hb"
     version: "0.1.0"
     entry: "hb.main"
+    ffi: Ffi { symbols: ["hb_*"] }
     toolchain: "0.0.28"
 }

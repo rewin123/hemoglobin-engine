@@ -1,0 +1,19 @@
+{
+  "name": "hemoglobin-engine",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./hb.wasm": "./dist/hb.wasm"
+  },
+  "files": ["dist", "examples"],
+  "scripts": {
+    "build": "node build.mjs && tsc",
+    "test": "npm run build && tsc -p test && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}

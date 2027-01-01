@@ -4,6 +4,44 @@
 Один `World` хранит компоненты разных типов. Добавить новый тип можно в коде игры,
 без списка компонентов в движке и без `@derive(World)`.
 
+## TypeScript и JavaScript
+
+В [веб-пакете](web/README.md) компоненты и системы можно определять прямо
+в TS или JS. Для новых схем не нужно пересобирать WebAssembly. Мир хранит
+компоненты между вызовами и передаёт их системам пакетами.
+
+```ts
+import { component, createWorld, i32, mut, query, system } from "hemoglobin-engine"
+
+const Health = component({ hp: i32 })
+const Regen = component({ amount: i32 })
+const heal = system(query(mut(Health), Regen), heroes => {
+    for (const [health, regen] of heroes) health.hp += regen.amount
+})
+
+const world = await createWorld()
+try {
+    const hero = world.spawn(Health({ hp: 80 }), Regen({ amount: 5 }))
+    world.runSystem(heal)
+    console.log(world.get(hero, Health)?.hp) // 85
+} finally {
+    world.close()
+}
+```
+
+Для запуска из исходников нужны Node.js, Blood 0.0.28, Clang с поддержкой
+wasm32 и wasm-ld. Пример на TypeScript запускается в Node.js 24.
+
+```sh
+cd web
+npm ci
+npm test
+node examples/health.ts
+```
+
+В [примере на Canvas](web/examples/index.html) одна система обновляет
+координаты спутников, другая рисует их. [Инструкции для браузера](web/README.md).
+
 ## Быстрый старт
 
 Из корня проекта с Blood 0.0.28 запусти один из [примеров](examples/).
@@ -137,6 +175,7 @@ hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 | [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |
 | [src/ecs/storage](src/ecs/storage/) | Реестр типов, плотные массивы, разреженные индексы и отдельная фиксированная группа |
 | [src/systems](src/systems/) | Системы движка и их компоненты, начиная с [движения](src/systems/motion.blood) |
+| [web](web/) и [src/web](src/web/) | Пакет TS/JS, примеры и операции с динамическими компонентами в WASM |
 | [examples](examples/) | Небольшие запускаемые программы. Сюда же идут компоненты конкретной игры |
 | [benchmarks](benchmarks/) | Замеры основного движка и отдельная [лаборатория хранилищ](benchmarks/storage/README.md) |
 
@@ -167,8 +206,9 @@ hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
   и освобождает их при закрытии. Мир привязан к потоку создания. Поиск пула
   линейный по числу зарегистрированных типов и выполняется вне цикла по сущностям.
 
-Сейчас доступны консольные примеры и последовательные системы. Редактор,
-рендерер и веб-адаптер основного движка пока в планах.
+Веб-мир и нативный мир используют общий код сущностей и пулов. Веб-мир
+хранит динамические компоненты отдельно от типов Blood. Редактор,
+встроенный рендерер и параллельный планировщик пока в планах.
 
 ## Подключение из отдельного пакета
 
