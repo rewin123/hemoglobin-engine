@@ -1,0 +1,149 @@
+namespace hb
+
+@derive(System)
+priv fn replace_health(
+    targets: SystemQuery<Entity, With<Health>>,
+    mut commands: Commands,
+    old: SystemQuery<Health>,
+    removed: SystemQuery<Entity, Removed<Health>>
+) -> (i64, u64) {
+    targets.each { e =>
+        commands.remove<Health>(e)
+        commands.insert(e, (Regen { amount: 4 }, Label { text: "an owned label in a deferred bundle" }))
+    }
+    let sum: i64 = 0
+    old.each { h => sum += h.hp }
+    let count: u64 = 0
+    removed.each { _ => count += 1 }
+    (sum, count)
+}
+
+test "commands wait for all queries and leave changes for the next run" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn(Health { hp: 3 })
+    let _ = w.spawn(Health { hp: 5 })
+    assert w.run_commands(replace_health.system) == (8, 0)
+    assert w.get<Health>(e).is_none()
+    assert w.get<Regen>(e) == .Some(Regen { amount: 4 })
+    let .Some(label) = w.get<Label>(e) else {
+        assert false
+        return
+    }
+    assert label.text == "an owned label in a deferred bundle"
+    assert w.run_commands(replace_health.system) == (0, 2)
+    assert w.run_commands(replace_health.system) == (0, 0)
+}
+
+@derive(System)
+priv fn spawn_next(fresh: SystemQuery<Health, Added<Health>>, mut commands: Commands) -> i64 {
+    let hp: i64 = 0
+    fresh.each { h =>
+        hp += h.hp
+        commands.spawn(Health { hp: h.hp + 1 })
+    }
+    hp
+}
+
+test "spawning into a borrowed pool becomes visible to the same observer on its next run" {
+    let w = World.new()
+    defer World.close(move w)
+    let _ = w.spawn(Health { hp: 1 })
+    assert w.run_commands(spawn_next.system) == 1
+    assert w.run_commands(spawn_next.system) == 2
+    assert w.run_commands(spawn_next.system) == 3
+}
+
+test "commands preserve FIFO order and ignore stale generations" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn_empty()
+    let dead = w.spawn(Health { hp: 4 })
+    w.run_commands { _, mut commands =>
+        commands.insert(e, Health { hp: 1 })
+        commands.remove<Health>(e)
+        commands.insert(e, Health { hp: 7 })
+        commands.despawn(dead)
+        commands.spawn(Health { hp: 9 })
+        commands.insert(dead, Health { hp: 0 })
+        commands.remove<Health>(dead)
+        commands.despawn(dead)
+    }
+    assert !w.alive(dead)
+    assert w.get<Health>(e) == .Some(Health { hp: 7 })
+    let total: i64 = 0
+    w.run_system { (q: SystemQuery<Health>) -> () => q.each { h => total += h.hp } }
+    assert total == 16
+}
+
+@derive(Copy)
+priv struct Award { value: i64 }
+impl Command for Award {
+    fn apply(move award: Award, mut w: World) {
+        let n = w.get_resource<i64>() ?? 0
+        w.insert_resource(n + award.value)
+    }
+}
+
+@derive(System)
+priv fn update_award(mut commands: Commands, score: Res<i64>) -> Option<i64> {
+    commands.insert_resource(3i64)
+    commands.remove_resource<i64>()
+    commands.queue(Award { value: 5 })
+    score.get()
+}
+
+test "resource edits and game commands share one queue per invocation" {
+    let w = World.new()
+    defer World.close(move w)
+    assert w.run_commands(update_award.system).is_none()
+    assert w.get_resource<i64>() == .Some(5)
+    assert w.run_commands(update_award.system) == .Some(5)
+    w.run_commands { _, mut commands => commands.remove_resource<i64>() }
+    assert !w.has_resource<i64>()
+}
+
+@derive(System)
+priv fn populate(mut commands: Commands) {
+    commands.spawn((Position { x: 1, y: 0 }, Velocity { dx: 4, dy: 0 }, Health { hp: 2 }))
+    commands.insert_resource(0i64)
+}
+
+@derive(System)
+priv fn count_new(score: ResMut<i64>, added: SystemQuery<Health, Added<Health>>) {
+    added.each { h => let _ = score.update { mut x => x += h.hp } }
+}
+
+test "schedule resolves new pools before releasing parallel successors" {
+    let w = World.new()
+    defer World.close(move w)
+    let setup = populate.scheduled()
+    let s = Schedule.new().add(movement.scheduled().after(setup))
+        .add(count_new.scheduled().after(setup)).add(setup)
+    let nodes = build_graph(s.systems)?
+    let _ = bind_pools(s.tasks, w, mut nodes)
+    assert nodes[2].exclusive
+    provide { std.tasks.PoolTasks } {
+        s.run(mut w)?
+        s.run(mut w)?
+    }
+    let total: i64 = 0
+    w.run_system { (q: SystemQuery<Position>) -> () => q.each { p => total += p.x } }
+    assert total == 14
+    assert w.get_resource<i64>() == .Some(2)
+}
+
+test "startup commands flush before dependent systems in the same phase" {
+    let app = App.new()
+    defer App.close(move app)
+    let setup = populate.scheduled()
+    app.add_system(.Startup, count_new.scheduled().after(setup))
+    app.add_system(.Startup, setup)
+    app.add_system(.Update, movement.scheduled())
+    app.update()?
+    app.update()?
+    let total: i64 = 0
+    app.world.run_system { (q: SystemQuery<Position>) -> () => q.each { p => total += p.x } }
+    assert total == 9
+    assert app.world.get_resource<i64>() == .Some(2)
+}

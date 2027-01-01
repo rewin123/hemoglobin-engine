@@ -16,7 +16,7 @@ pub enum Stage { PreStartup, Startup, PostStartup, First, PreUpdate, Update, Pos
 priv struct Phase {
     stage: Stage
     systems: Vec<Definition> = []
-    calls: Vec<fn(SystemContext) -> ()> = []
+    calls: Vec<fn(SystemContext, mut Commands) -> ()> = []
     order: Vec<u64> = []
 }
 
@@ -75,7 +75,9 @@ pub fn App.add_system<T: SystemTask + AppTask>(mut app: App, stage: Stage, job: 
     for phase in mut app.phases {
         if phase.stage == stage {
             phase.systems.push(definition(job))
-            let invoke: fn(SystemContext) -> () = { ctx => AppTask.marker<T>().execute(ctx) }
+            let invoke: fn(SystemContext, mut Commands) -> () = { ctx, mut commands =>
+                AppTask.marker<T>().execute(ctx, mut commands)
+            }
             phase.calls.push(invoke)
             return
         }
@@ -97,7 +99,7 @@ pub fn App.update(mut app: App) fails { ScheduleError } requires !app.building {
         }
         for i in phase.order {
             let invoke = phase.calls[i]
-            invoke(SystemContext { world: app.world })
+            app.world.run_commands { ctx, mut commands => invoke(ctx, mut commands) }
         }
     }
     app.started = true

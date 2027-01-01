@@ -1,0 +1,50 @@
+namespace hb.commands_example
+
+@derive(Copy, hb.Component)
+struct Docked {}
+
+@derive(Copy)
+struct Launch { speed: i64 }
+
+@derive(hb.System)
+priv fn setup(mut commands: hb.Commands) {
+    commands.spawn((hb.Position { x: 0, y: 0 }, Docked {}))
+    commands.insert_resource(Launch { speed: 5 })
+}
+
+@derive(hb.System)
+priv fn launch(
+    orders: hb.Res<Launch>,
+    ships: hb.SystemQuery<hb.Entity, hb.With<Docked>>,
+    mut commands: hb.Commands
+) {
+    let .Some(order) = orders.get() else { return }
+    ships.each { ship =>
+        commands.remove<Docked>(ship)
+        commands.insert(ship, hb.Velocity { dx: order.speed, dy: 0 })
+    }
+    commands.remove_resource<Launch>()
+}
+
+@derive(hb.System)
+priv fn finish(
+    mut commands: hb.Commands,
+    ships: hb.SystemQuery<hb.Entity, hb.With<hb.Velocity>>,
+    positions: hb.SystemQuery<hb.Position>
+) -> i64 {
+    ships.each { ship => commands.despawn(ship) }
+    // The ships stay visible until this system returns.
+    let x: i64 = 0
+    positions.each { p => x = p.x }
+    x
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let world = hb.World.new()
+    defer hb.World.close(move world)
+    world.run_commands(setup.system)
+    world.run_commands(launch.system)
+    world.run_system(hb.movement.system)
+    let x = world.run_commands(finish.system)
+    std.sys.Stdio.write_out("x = ${x}\n")?
+}

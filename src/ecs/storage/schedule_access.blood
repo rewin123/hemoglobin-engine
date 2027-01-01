@@ -59,11 +59,12 @@ pub fn read_pool<T: Component + std.Storable + std.Portable + std.Clone>() -> Ac
     a
 }
 
-// Resolve types anew for each world. No system can change membership during a run.
+// Pool ids are append-only. Re-resolve absent types after a command adds a pool.
 priv fn bind_pools<L: Dispatch>(tasks: L, w: World, mut nodes: Vec<Node>) -> Vec<Access> {
     let transfers: Vec<Access> = []
     for _ in w.entries { transfers.push(exclusive_access()) }
     for i in 0..nodes.len() {
+        nodes[i].pools.clear()
         for a in tasks.describe_job(i) {
             let id = (a.resolve)(w)
             nodes[i].pools.push(id)
@@ -168,7 +169,7 @@ priv fn run_job<L: Dispatch>(tasks: L, i: u64, node: Node, pools: WorkerPools,
             w.entries[id - 1].destroy = a.destroy
         }
     }
-    tasks.invoke(i, SystemContext { world: w })
+    w.run_commands { ctx, mut commands => tasks.invoke(i, ctx, mut commands) }
     for entry in mut w.entries {
         if entry.handle != 0 {
             (entry.destroy)(entry.handle)

@@ -1,0 +1,97 @@
+namespace hb
+
+/// Owned work applied on the world's thread after the system releases its queries.
+pub trait Command {
+    fn apply(move command: Self, mut w: World)
+}
+
+// Keep removals inline. Only owned, variable-sized payloads need a typed box.
+priv linear struct Payload { handle: u64, apply: fn(u64, mut World) -> () }
+priv enum Pending {
+    Owned(Payload),
+    Target { entity: Entity, apply: fn(Entity, mut World) -> () },
+    Resource { apply: fn(mut World) -> () },
+}
+
+/// Each invocation owns one buffer. Only the runner can construct or drain it.
+pub linear struct Commands {
+    priv items: Vec<Pending>
+    priv worker: bool
+}
+
+// Derived systems declare exclusive access. Also guard manual SystemTask impls
+// from changing the temporary world passed to a parallel job.
+priv fn Commands.push(mut commands: Commands, move item: Pending) requires !commands.worker {
+    commands.items.push(move item)
+}
+
+pub fn Commands.queue<C: Command + std.Storable>(mut commands: Commands, move command: C) {
+    commands.push(.Owned(Payload {
+        handle: std.hot.box_new(move command),
+        apply: { h, mut w => Command.apply(std.hot.box_into_inner<C>(h), mut w) },
+    }))
+}
+
+/// Run a command-producing system, flush its queue in order and return its result.
+pub fn World.run_commands<R>(mut w: World, system: (SystemContext, mut Commands) -> R) -> R from { system } {
+    let commands = Commands { items: [], worker: w.worker }
+    let result = system(SystemContext { world: w }, mut commands)
+    let Commands { items, .. } = move commands
+    for item in move items { apply_pending(move item, mut w) }
+    result
+}
+
+priv fn apply_pending(move item: Pending, mut w: World) {
+    match move item {
+        .Owned(payload) => {
+            let Payload { handle, apply } = move payload
+            apply(handle, mut w)
+        },
+        .Target { entity, apply } => apply(entity, mut w),
+        .Resource { apply } => apply(mut w),
+    }
+}
+
+@derive(Copy)
+priv struct Spawn<B> { bundle: B }
+impl<B: Bundle> Command for Spawn<B> {
+    fn apply(move command: Spawn<B>, mut w: World) { let _ = w.spawn(move command.bundle) }
+}
+
+pub fn Commands.spawn<B: Bundle + std.Storable>(mut commands: Commands, move bundle: B) {
+    commands.queue(Spawn { bundle: move bundle })
+}
+
+@derive(Copy)
+priv struct Insert<B> { entity: Entity, bundle: B }
+impl<B: Bundle> Command for Insert<B> {
+    fn apply(move command: Insert<B>, mut w: World) {
+        if w.alive(command.entity) { Bundle.attach(move command.bundle, mut w, command.entity) }
+    }
+}
+
+pub fn Commands.insert<B: Bundle + std.Storable>(mut commands: Commands, e: Entity, move bundle: B) {
+    commands.queue(Insert { entity: e, bundle: move bundle })
+}
+
+pub fn Commands.remove<T: Component + std.Storable>(mut commands: Commands, e: Entity) {
+    commands.push(.Target { entity: e, apply: { id, mut w => let _ = w.remove<T>(id) } })
+}
+
+pub fn Commands.despawn(mut commands: Commands, e: Entity) {
+    commands.push(.Target { entity: e, apply: { id, mut w => let _ = w.despawn(id) } })
+}
+
+@derive(Copy)
+priv struct InsertResource<T> { value: T }
+impl<T: std.Storable> Command for InsertResource<T> {
+    fn apply(move command: InsertResource<T>, mut w: World) { w.insert_resource(move command.value) }
+}
+
+pub fn Commands.insert_resource<T: std.Storable>(mut commands: Commands, move value: T) {
+    commands.queue(InsertResource { value: move value })
+}
+
+pub fn Commands.remove_resource<T: std.Storable>(mut commands: Commands) {
+    commands.push(.Resource { apply: { mut w => let _ = w.remove_resource<T>() } })
+}

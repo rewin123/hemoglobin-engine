@@ -9,6 +9,12 @@ impl hb.Plugin for MotionPlugin {
 }
 
 @derive(hb.System)
+priv fn setup_scene(mut commands: hb.Commands, config: hb.Res<Game>) {
+    let .Some(game) = config.get() else { return }
+    commands.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: game.speed, dy: 0 }))
+}
+
+@derive(hb.System)
 priv fn launch(movers: hb.SystemQuery<hb.Mut<hb.Velocity>>) {
     movers.each { mut v => v.dx += 1 }
 }
@@ -18,8 +24,9 @@ struct Game { speed: i64 }
 impl hb.Plugin for Game {
     fn build(game: Game, mut app: hb.App) {
         app.add(MotionPlugin {})
-        let _ = app.world.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: game.speed, dy: 0 }))
-        app.add_system(.Startup, launch.scheduled())
+        app.add_resource(game)
+        app.add_system(.Startup, setup_scene.scheduled())
+        app.add_system(.Startup, launch.scheduled().after(setup_scene.scheduled()))
     }
 }
 

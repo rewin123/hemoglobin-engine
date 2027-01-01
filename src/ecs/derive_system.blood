@@ -5,14 +5,14 @@ impl SystemParam for SystemContext {
     fn bind(context: SystemContext) -> SystemContext { context }
 }
 
-/// Generate f.system for World.run_system and f.scheduled() for Schedule.add.
+/// Generate f.system for direct execution and f.scheduled() for Schedule.add.
 @deriver(hb.derive_system,
     outputs: ["fn {T}.system", "struct {T}.Task", "impl hb.SystemTask for {T}.Task", "fn {T}.scheduled",
         "impl hb.AppTask for {T}.Task"],
     uses: [hb.SystemContext, hb.SystemParam, hb.SystemTask, hb.Scheduled, hb.scheduled,
         hb.read_pool, hb.write_pool, hb.filter_pool, hb.exclusive_access, hb.read_entities,
         hb.watch_pool, hb.begin_observation, hb.end_observation, hb.AppTask,
-        hb.read_resource, hb.write_resource])
+        hb.read_resource, hb.write_resource, hb.Commands])
 pub trait System {}
 
 pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -27,7 +27,18 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
     let args: Vec<std.meta.CallArg> = []
     let pools: Vec<std.meta.ListItem> = []
     let observes = false
+    let has_commands = false
     for p in sig.params {
+        if std.meta.ty_node(s, p.ty) is .Named { def, .. } && std.meta.def_info(s, def).path == "hb.Commands" {
+            if has_commands || !std.meta.is_inout(p.convention) {
+                return .Refuse { field: p.name.clone(), reason: "use one mut commands: hb.Commands parameter" }
+            }
+            has_commands = true
+            args.push(std.meta.inout_arg(std.meta.param(mut b, 1)))
+            let expr = std.meta.fn_call(mut b, s.uses[8], [])
+            pools.push(.Value { expr })
+            continue
+        }
         if !std.meta.is_read(p.convention) {
             return .Refuse {
                 field: p.name.clone(),
@@ -52,14 +63,21 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
         let observed = std.meta.push_expr(mut b, .Defer { action: leave, body: call })
         std.meta.push_expr(mut b, .Block { stmts: [enter], has_tail: true, tail: observed })
     } else { call }
+    let params: Vec<std.meta.ParamSig> = [context]
+    if has_commands {
+        let buffer = std.meta.push_ty(mut b, .Named { def: s.uses[16], args: [] })
+        params.push(std.meta.ParamSig { name: "commands", ty: buffer, convention: .Inout, attrs: [], refined: .None })
+    }
     let wrapper = std.meta.Item.Fn {
-        name: "${sig.name}.system", params: [context], return_type: sig.return_type,
+        name: "${sig.name}.system", params: move params, return_type: sig.return_type,
         needs: [], overflow: .Default, body,
     }
     let marker = std.meta.Item.Struct { name: "${sig.name}.Task", fields: [] }
     let task_ty = std.meta.push_ty(mut b, .Emitted { item: 1 })
     let run_context = std.meta.param(mut b, 1)
-    let invoke = std.meta.fn_call(mut b, std.meta.emitted_def(0), [std.meta.read_arg(run_context)])
+    let run_args: Vec<std.meta.CallArg> = [std.meta.read_arg(run_context)]
+    if has_commands { run_args.push(std.meta.inout_arg(std.meta.param(mut b, 2))) }
+    let invoke = std.meta.fn_call(mut b, std.meta.emitted_def(0), run_args)
     let unit = std.meta.push_expr(mut b, .Unit)
     let run = std.meta.push_expr(mut b, .Block { stmts: [invoke], has_tail: false, tail: unit })
     let access = std.meta.push_expr(mut b, .List { items: pools, clause: .None })

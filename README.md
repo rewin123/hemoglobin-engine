@@ -96,6 +96,7 @@ blood run                  # корабль подбирает маяк на п�
 blood run hb.example.main  # здоровье героя растёт с 80 до 85
 blood run hb.resources_example.main # общий счётчик дистанции, distance = 6
 blood run hb.app_example.main       # два плагина и два кадра, x = 6
+blood run hb.commands_example.main  # запуск и удаление корабля, x = 5
 blood run hb.schedule_example.main  # две цепочки систем, x = 3, hp = 24
 blood run hb.changes_example.main   # наблюдение за Health
 ```
@@ -110,11 +111,17 @@ blood run hb.changes_example.main   # наблюдение за Health
 создавать сущности, подключать другие плагины и регистрировать системы.
 
 ```blood
+@derive(hb.System)
+priv fn setup_scene(mut commands: hb.Commands) {
+    commands.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: 2, dy: 0 }))
+}
+
 @derive(Copy)
 struct MotionPlugin {}
 
 impl hb.Plugin for MotionPlugin {
     fn build(plugin: MotionPlugin, mut app: hb.App) {
+        app.add_system(.Startup, setup_scene.scheduled())
         app.add_system(.Update, hb.movement.scheduled())
     }
 }
@@ -123,7 +130,6 @@ pub fn main() fails { hb.ScheduleError } {
     let app = hb.App.new()
     defer hb.App.close(move app)
     app.add(MotionPlugin {})
-    let _ = app.world.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: 2, dy: 0 }))
     app.run()?
 }
 ```
@@ -205,6 +211,58 @@ priv fn drive(race: hb.ResMut<Race>) {
 
 [Пример на Blood](examples/resources.blood) и [пример на TypeScript](web/examples/resources.ts).
 
+## Отложенные команды в Blood
+
+Добавь `mut commands: hb.Commands` в любом месте списка аргументов
+`@derive(hb.System)`. Система может менять состав мира прямо из `each`.
+Например, при старте корабли получают скорость и покидают док.
+
+```blood
+@derive(Copy, hb.Component)
+struct Docked {}
+
+@derive(hb.System)
+priv fn launch(
+    ships: hb.SystemQuery<hb.Entity, hb.With<Docked>>,
+    mut commands: hb.Commands
+) {
+    ships.each { ship =>
+        commands.remove<Docked>(ship)
+        commands.insert(ship, hb.Velocity { dx: 5, dy: 0 })
+    }
+}
+```
+
+Вызови `world.run_commands(launch.system)` для одного запуска. Метод возвращает
+результат системы. В `App` и `Schedule` используй обычный `launch.scheduled()`.
+Если корабли создаёт система `setup` на той же стадии, задай
+`launch.scheduled().after(setup.scheduled())`.
+
+Все вызовы попадают в одну очередь. Движок применяет их в порядке вызова
+после выхода из системы, до запуска её зависимых систем. Внутри `launch`
+повторный запрос ещё видит корабли в доке. После возврата уже работают
+фильтры `Removed<Docked>` и `Added<hb.Velocity>`.
+
+| Вызов | Действие после выхода из системы |
+|---|---|
+| `commands.spawn(bundle)` | Создать сущность с компонентом или набором компонентов |
+| `commands.insert(e, bundle)` | Добавить или заменить компоненты сущности |
+| `commands.remove<T>(e)` | Снять компонент типа `T` |
+| `commands.despawn(e)` | Удалить сущность и все её компоненты |
+| `commands.insert_resource(value)` | Установить ресурс по типу значения |
+| `commands.remove_resource<T>()` | Удалить ресурс типа `T` |
+| `commands.queue(action)` | Выполнить игровую команду с реализацией `hb.Command` |
+
+`spawn` возвращает `()`. Идентификатор появится при обработке очереди, его
+можно получить в следующей системе через `SystemQuery<hb.Entity, ...>`.
+Встроенные команды для уже удалённых сущностей пропускаются, даже если
+движок успел выдать тот же слот другой сущности. Значения в очереди должны
+удовлетворять `std.Storable`. Для своей команды реализуй
+`fn apply(move command: MyCommand, mut w: hb.World)`.
+
+[Запускаемый пример](examples/commands.blood) и [реализация очереди](src/ecs/commands.blood).
+В TypeScript доступен [параметр Commands](web/README.md#ресурсы-и-команды).
+
 ## Системы
 
 Передай функцию в `world.run_system`. По типу её параметра движок подготовит
@@ -261,8 +319,9 @@ Blood сохраняет исходную функцию и при компил�
 let (total, frozen) = world.run_system(update_heroes.system)
 ```
 
-Каждый аргумент должен реализовать `hb.SystemParam`. Пиши аргументы без
+Запросы, ресурсы и их наборы реализуют `hb.SystemParam`. Пиши их без
 `mut` и `move`, а для записи в компонент укажи `hb.Mut<T>` внутри запроса.
+Отдельно можно передать один [`mut commands: hb.Commands`](#отложенные-команды-в-blood).
 Поддерживаются функции без аргументов и функции с результатом. Системы с
 `needs` или `fails` пока не поддерживаются. Каждый `each` освобождает пулы
 при выходе, поэтому второй запрос видит здоровье после лечения. Сами запросы
@@ -329,11 +388,19 @@ provide { std.tasks.PoolTasks } {
   очередность задают только явные зависимости. Планировщик проверяет готовые
   системы после каждого завершения. При выборе он отдаёт предпочтение системе,
   блокирующей меньше других готовых систем. Порядок добавления ничего не гарантирует.
-- Во время прохода структура мира неизменна. Нативные потоки получают доступ
-  к объявленным пулам. Для нескольких читателей одного типа создаются копии,
-  поскольку обход удерживает пул целиком. Запись требует `std.Portable`, чтение
+- Система с `Commands` работает эксклюзивно на потоке владельца мира.
+  Перед следующим параллельным запуском планировщик учитывает новые типы
+  компонентов и ресурсов. Пока рабочие потоки активны, структура мира неизменна.
+- Нативные потоки получают доступ к объявленным пулам. Для нескольких читателей
+  одного типа создаются копии, поскольку обход удерживает пул целиком.
+  Запись требует `std.Portable`, чтение
   также требует `std.Clone`. Системы с `std.Pinned`, пользовательскими параметрами
   или неизвестными фильтрами запускаются отдельно на потоке владельца мира.
+
+При ручной реализации `SystemTask.execute` и `Dispatch.invoke` добавь последним
+аргументом `mut commands: hb.Commands`. Для систем, которые добавляют команды,
+включи `hb.exclusive_access()` в описание доступов. `@derive(hb.System)`
+делает это автоматически.
 
 ## Запросы
 
