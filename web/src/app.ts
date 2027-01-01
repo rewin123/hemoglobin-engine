@@ -5,8 +5,9 @@ import type { WasmSource } from "./wasm.js"
 
 export const PreStartup = "PreStartup", Startup = "Startup", PostStartup = "PostStartup"
 export const First = "First", PreUpdate = "PreUpdate", Update = "Update", PostUpdate = "PostUpdate", Last = "Last"
+export const Extract = "Extract", Render = "Render", Present = "Present"
 const startup = [PreStartup, Startup, PostStartup] as const
-const frame = [First, PreUpdate, Update, PostUpdate, Last] as const
+const frame = [First, PreUpdate, Update, PostUpdate, Last, Extract, Render, Present] as const
 const stages = [...startup, ...frame]
 export type Stage = typeof stages[number]
 
@@ -29,6 +30,7 @@ export class App {
     readonly #plugins = new Set<string | object>()
     readonly #schedules = new Map<Stage, Schedule>()
     #plan?: { startup: Prepared[], frame: Prepared[] }
+    readonly #cleanup: (() => void)[] = []
     #building = false
     #running = false
     #failed = false
@@ -120,6 +122,15 @@ export class App {
         return this.update()
     }
 
+    /** Register synchronous cleanup in reverse order of installation. */
+    onClose(dispose: () => void): this {
+        this.#checkOpen()
+        this.#cleanup.push(dispose)
+        return this
+    }
+
+    get running() { return this.#running }
+
     close(): void {
         if (this.#closed) return
         if (this.#running || this.#building) throw new Error("Cannot close while updating or building")
@@ -128,5 +139,10 @@ export class App {
         this.#plugins.clear()
         this.#schedules.clear()
         this.#plan = undefined
+        const errors = []
+        while (this.#cleanup.length) {
+            try { this.#cleanup.pop()!() } catch (error) { errors.push(error) }
+        }
+        if (errors.length) throw new AggregateError(errors, "App cleanup failed")
     }
 }

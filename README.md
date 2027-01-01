@@ -4,6 +4,29 @@
 Один `World` хранит компоненты разных типов. Добавить новый тип можно в коде игры,
 без списка компонентов в движке и без `@derive(World)`.
 
+## 3D и Three.js
+
+В [«Солнечном пролёте»](web/examples/solar/index.html) нужно вести корабль
+между барьерами и собирать кольца. Камера, освещение, позиции и видимость
+управляются системами ECS. Игровая система задаёт крен корабля через
+обычный `THREE.Object3D`. Для запуска нужны браузер с WebGL 2 и собранный веб-пакет.
+
+```sh
+cd web
+npm ci
+npm run build
+python3 -m http.server 3000 --bind 127.0.0.1
+```
+
+Открой [игру](http://127.0.0.1:3000/examples/solar/). Пробел запускает заезд,
+стрелки и A/D управляют кораблём. На телефоне веди пальцем по экрану.
+
+[Веб-рендер](web/README.md#threejs-и-ecs) подключается через `ThreeRenderPlugin`.
+У игры есть прямой доступ к Three.js. Каждую готовую систему можно отключить,
+заменить или дополнить. Основной модуль работает без Three.js, а сменить
+бэкенд между кадрами можно через `setRenderBackend`. Для нативного Blood
+графический бэкенд пока отсутствует.
+
 ## TypeScript и JavaScript
 
 В [веб-пакете](web/README.md) компоненты и системы можно определять прямо
@@ -353,6 +376,7 @@ priv fn watch(
 | [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |
 | [src/ecs/storage](src/ecs/storage/) | Реестр типов, плотные массивы, разреженные индексы и отдельная фиксированная группа |
 | [src/systems](src/systems/) | Системы движка и их компоненты, начиная с [движения](src/systems/motion.blood) |
+| [web/src/render.ts](web/src/render.ts) и [Three.js](web/src/three.ts) | Снимок кадра, [системы](web/src/three-systems.ts) и [бэкенд](web/src/three-backend.ts) |
 | [web](web/) и [src/web](src/web/) | Пакет TS/JS, примеры и операции с динамическими компонентами в WASM |
 | [examples](examples/) | Небольшие запускаемые программы. Сюда же идут компоненты конкретной игры |
 | [benchmarks](benchmarks/) | Замеры основного движка и отдельная [лаборатория хранилищ](benchmarks/storage/README.md) |

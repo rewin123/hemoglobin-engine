@@ -11,7 +11,7 @@
 TypeScript. Декораторы, плагины компилятора и отдельный сборщик не нужны.
 
 ```sh
-npm install ./hemoglobin-engine-0.5.0.tgz
+npm install ./hemoglobin-engine-0.6.0.tgz
 ```
 
 ```ts
@@ -95,6 +95,7 @@ try {
 1. Перед первым кадром один раз выполняются `PreStartup`, `Startup`, `PostStartup`.
 2. Каждый кадр выполняются `First`, `PreUpdate`, `Update`, `PostUpdate`, `Last`.
 
+С [рендером](#threejs-и-ecs) после Last выполняются `Extract`, `Render` и `Present`.
 Каждая стадия использует [Schedule](#schedule). В одной стадии можно связать
 системы из разных плагинов через `before` и `after` и запускать независимые
 системы в Worker. Все зависимости проверяются до первого вызова систем.
@@ -118,7 +119,134 @@ try {
 можно скомпилировать модуль один раз и создавать `new World(module)`. Каждый
 мир владеет отдельным экземпляром WASM.
 
+## Three.js и ECS
+
+[«Солнечный пролёт»](examples/solar/index.html) — игра на WebGL 2. Запусти
+`npm ci`, `npm run build` и `python3 -m http.server 3000 --bind 127.0.0.1`
+из каталога `web/`, затем открой [игру](http://127.0.0.1:3000/examples/solar/).
+Страница использует import map с локальным Three.js. Веди корабль стрелками,
+клавишами A и D или пальцем по экрану. Пробел запускает заезд и переключает паузу.
+Кольца подряд повышают множитель до пяти. Три удара заканчивают заезд.
+
+[Правила игры](examples/solar/game.js) работают и в Node.js без графики.
+[Визуальная часть](examples/solar/main.js) использует камеру и свет из ECS,
+собственные [модели и частицы](examples/solar/models.js), [шейдеры неба и трассы](examples/solar/landscape.js).
+Всё рисуется на главном потоке. На нативном Blood этого бэкенда нет.
+
+### Подключение в своей игре
+
+Основной модуль работает без Three.js. Для `hemoglobin-engine/three` установи
+совместимую версию библиотеки. В TypeScript добавь и её типы.
+
+```sh
+npm install three@0.188.0
+npm install -D @types/three@0.188.0
+```
+
+[Полный пример](examples/three.ts) создаёт вращающийся объект с пользовательским
+компонентом `Spin`. Ниже тот же принцип для одного кадра. Задай холсту размер в CSS.
+
+```ts
+import { App, Render, Transform, system } from "hemoglobin-engine"
+import { THREE, ThreeRenderPlugin, ThreeSync, getThree, getThreeSystems } from "hemoglobin-engine/three"
+
+const app = await App.new()
+app.add(ThreeRenderPlugin({ canvas: document.querySelector("canvas")! }))
+const three = getThree(app)
+const hero = app.world.spawn(Transform({ x: 0.5 }), ThreeSync({ rotation: false }))
+const cube = three.attach(hero, new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshNormalMaterial()))
+three.scene.background = new THREE.Color(0x17152d)
+
+app.addSystem(Render, system(() => {
+    cube.rotation.y = 0.6
+}).after(getThreeSystems(app).transforms))
+
+three.onDispose(() => {
+    cube.geometry.dispose()
+    cube.material.dispose()
+})
+await app.run()
+// Когда приложение больше не нужно, вызови app.close().
+```
+
+`THREE` реэкспортирует установленный модуль `three`. В `getThree(app)` доступны
+сами `WebGLRenderer`, `Scene` и `Camera`. Можно передать свои экземпляры при
+установке плагина или настроить конструктор через `parameters`. Добавляй
+произвольные деревья через `scene.add`, используй `ShaderMaterial`, `InstancedMesh`,
+`Raycaster` и аддоны из `three/addons/...`. Для постобработки замени вызов
+отрисовки на `three.draw = () => composer.render()`. Методы `draw` и `render`
+могут возвращать Promise, приложение дождётся его до завершения кадра.
+
+### Управление системами
+
+После `Last` идут три стадии. `Extract` собирает полный снимок данных из WASM
+пакетными запросами. `Render` синхронизирует объекты и запускает пользовательские
+системы. `Present` вызывает бэкенд. Меняй компоненты сцены до `Extract`, чтобы
+изменения попали в текущий кадр. В `Render` доступен `getRenderFrame(app)`.
+
+| Ключ в `getThreeSystems(app)` | Действие по умолчанию |
+|---|---|
+| `objects` | Создаёт объекты по `Mesh` и `Material`, сохраняет их между кадрами |
+| `cameras` | Выбирает активную перспективную `Camera` с наибольшим `priority`. Угол `fov` в градусах |
+| `lights` | Применяет `Light` с `LightKind.Ambient`, `Directional`, `Point` или `Spot`. Направленные источники смотрят вдоль локальной оси −Z |
+| `transforms` | Применяет локальную `Transform`. Углы `rx/ry/rz` в радианах, порядок XYZ, масштаб `sx/sy/sz` |
+| `visibility` | Копирует `Visibility.visible` |
+| `resize` | При `autoResize` учитывает CSS-размер и `pixelRatio`. Можно передать `onResize` или вызвать `three.resize(w, h, ratio)` вручную |
+
+- Укажи `systems: { cameras: false, transforms: mySystem }` в `ThreeRenderPlugin`,
+  чтобы отключить выбор камеры и заменить синхронизацию трансформаций своей
+  системой. При `systems: false` остаётся только отрисовка. Отдельно подключить
+  системы можно через `ThreeSystemsPlugin()` до первого кадра.
+- В `Render` ставь свои системы до или после включённых систем через `before`
+  и `after`. Для работы с общими JS-объектами задай порядок явно. Планировщик
+  автоматически видит только доступы к компонентам в запросах.
+- `ThreeSync` управляет отдельной сущностью. Любое из полей `position`,
+  `rotation`, `scale` и `visibility` можно выставить в `false`. Без соответствующего
+  компонента движок вообще не записывает это свойство.
+- Для привязки своего объекта есть `three.attach(entity, object)`, `getObject` и
+  `detach`. Существующий родитель сохраняется. На сущность приходится один
+  корневой объект. Вложенность дерева Three.js не ограничена. При удалении
+  сущности привязка снимается на следующем кадре, при совпадении индексов
+  разные поколения сущности различаются.
+- Для автоматического создания задай `three.geometries.set(1, geometry)`,
+  `three.materials.set(2, material)` и создай сущность с `Mesh({ id: 1 })` и
+  `Material({ id: 2 })`. Без `Material` используется ключ 0. Объект появляется,
+  когда оба ресурса доступны. Альтернатива для загруженных моделей и групп —
+  `three.createObject = (entity, meshId, materialId) => ...`. Она имеет приоритет
+  над таблицами ресурсов. Явная привязка имеет приоритет над фабрикой.
+- При снятии привязки вызывается `releaseObject(object, entity)`. Общие геометрии,
+  материалы, текстуры, пользовательские объекты и переданный извне рендерер
+  принадлежат игре. Их очистку можно зарегистрировать через `three.onDispose(fn)`.
+  При переданном рендерере авторазмер по умолчанию выключен.
+
+### Замена бэкенда
+
+`ThreeRenderPlugin` автоматически подключает `RenderPlugin()`. Его можно поставить
+самостоятельно для другого бэкенда. До запуска или между кадрами с установленным
+плагином вызови `setRenderBackend` из основного модуля.
+
+```ts
+setRenderBackend(app, {
+    render(frame) {
+        for (const [entity, mesh] of frame.meshes) {
+            console.log(frame.index, mesh.id, frame.transforms.get(entity))
+        }
+    },
+})
+```
+
+При переключении вызывается `dispose()` предыдущего бэкенда. `undefined`
+отключает вывод. Сущности и системы симуляции остаются в мире. Встроенные
+системы Three.js пропускают кадр, пока активен другой бэкенд. Собственные
+системы, использующие API Three.js, при переключении должны проверить
+`getRenderBackend(app) instanceof ThreeBackend`. Ресурсы GPU, произвольные
+объекты Three.js и пользовательские шейдеры остаются специфичными для бэкенда.
+
 ## Компоненты
+
+У `component` есть необязательный второй аргумент с начальными значениями
+всех полей. Например, `const Size = component({ width: f32, height: f32 }, { width: 1, height: 1 })`
+позволяет писать `Size()` или `Size({ width: 2 })`.
 
 Объявляй тип один раз и используй ту же функцию в системах и при создании
 сущностей. Два вызова `component` дают разные типы даже с одинаковыми полями.

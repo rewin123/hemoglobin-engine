@@ -29,7 +29,10 @@ export function layout(component: ComponentType) {
     return found
 }
 
-export function component<const S extends Schema>(schema: S): Component<S> {
+export function component<const S extends Schema>(schema: S): Component<S>
+export function component<const S extends Schema>(schema: S, defaults: Fields<S>):
+    ComponentType<S> & ((fields?: Partial<Fields<S>>) => ComponentValue)
+export function component<const S extends Schema>(schema: S, defaults?: Fields<S>) {
     let words = 0
     const fields = Object.entries(schema).map(([key, kind]) => {
         if (![i32, u32, i64, u64, f32, f64, bool].includes(kind)) {
@@ -39,7 +42,10 @@ export function component<const S extends Schema>(schema: S): Component<S> {
         words += kind === f64 || kind === i64 || kind === u64 ? 2 : 1
         return { key, kind, offset }
     })
-    const create = (fields: Fields<S>): ComponentValue => ({ component: result, fields: { ...fields } })
+    const initial = defaults && { ...defaults }
+    const create = (fields?: Partial<Fields<S>>): ComponentValue => ({
+        component: result, fields: { ...initial, ...fields } as Data,
+    })
     const result = Object.assign(create, { schema: Object.freeze({ ...schema }), [type]: true as const })
     layouts.set(result, { fields, words })
     return Object.freeze(result)

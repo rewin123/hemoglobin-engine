@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Солнечный пролёт · Hemoglobin</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}
+</script>
+</head>
+<body>
+<canvas aria-label="Гоночная трасса в каньоне"></canvas>
+<div id="flash"></div>
+<header>
+    <div class="brand">
+        <svg viewBox="0 0 60 48" aria-hidden="true"><path fill="#ffc650" d="M4 20a24 24 0 0 1 48 0Z"/><path fill="#ff6d54" d="M0 24h60l-6 6H5zm9 10h39L28 46z"/><path fill="#fff" d="m6 41 22-29 12 16-12-5Z"/></svg>
+        <div>СОЛНЕЧНЫЙ<br><b>ПРОЛЁТ</b></div>
+    </div>
+    <div class="score"><small>ОЧКИ</small><strong id="points">000000</strong></div>
+    <div class="topright">
+        <div class="rings"><i></i><b id="rings">00</b></div>
+        <button id="pause" aria-label="Пауза" disabled><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg></button>
+    </div>
+</header>
+<div id="bonus"></div>
+<section id="dialog" hidden>
+    <h1 id="message"></h1>
+    <div id="result"></div>
+</section>
+<footer>
+    <div class="speed"><strong id="speed">000</strong> <small>КМ/Ч</small>
+        <div class="meter"><div></div></div>
+    </div>
+    <div class="launch">
+        <button id="start" disabled><span id="label">ЗАГРУЗКА</span><svg viewBox="0 0 24 24"><path d="m4 3 8 9-8 9h5l8-9-8-9zm9 0 8 9-8 9h4l8-9-8-9z"/></svg></button>
+        <div id="help"><span class="keys">← → &nbsp; РУЛЬ &nbsp; / &nbsp; ПРОБЕЛ &nbsp; СТАРТ</span><span class="touch">ВЕДИ ПАЛЬЦЕМ ДЛЯ ПОВОРОТА</span></div>
+    </div>
+    <div class="health"><small>ЩИТ</small><div class="shields"><i></i><i></i><i></i></div></div>
+</footer>
+<div id="error" hidden></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

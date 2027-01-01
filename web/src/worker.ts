@@ -21,7 +21,7 @@ async function run({ remote, schemas, batches, names }: Request): Promise<Respon
                 return JSON.stringify(type.schema) !== JSON.stringify(schemas[c.type])
             })
         })) throw new TypeError("Mismatched worker queries for " + remote.name)
-        const frame = new Frame(schemas.map(component), [])
+        const frame = new Frame(schemas.map(schema => component(schema)), [])
         try {
             await spec.run(...batches.map(batch => frame.rows(batch)))
             return { changes: Array.from(frame.changes, ([type, rows]) => [frame.types.indexOf(type), rows]) }

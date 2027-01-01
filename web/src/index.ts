@@ -13,9 +13,14 @@ export {
 } from "./system.js"
 export { Schedule } from "./schedule.js"
 export {
-    App, PreStartup, Startup, PostStartup, First, PreUpdate, Update, PostUpdate, Last,
+    App, PreStartup, Startup, PostStartup, First, PreUpdate, Update, PostUpdate, Last, Extract, Render, Present,
     type Plugin, type Stage,
 } from "./app.js"
+
+export {
+    Transform, Mesh, Material, Visibility, Camera, Light, LightKind, RenderPlugin, getRenderFrame, getRenderBackend, setRenderBackend,
+    type RenderBackend, type RenderFrame,
+} from "./render.js"
 
 export class World {
     #storage?: Storage

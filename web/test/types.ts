@@ -1,5 +1,8 @@
 import { App, Startup, Update, type Plugin } from "hemoglobin-engine"
 import { Schedule, bool, component, entity, f64, i32, i64, mut, query, system, type Entity, type World } from "hemoglobin-engine"
+import { Render, Transform, setRenderBackend } from "hemoglobin-engine"
+import { THREE, ThreeRenderPlugin, ThreeSync, getThreeSystems, getThree } from "hemoglobin-engine/three"
+import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 
 const Health = component({ hp: i32 })
 const Speed = component({ dx: f64, dy: f64, active: bool })
@@ -93,3 +96,22 @@ app.add({ async build() {} })
 app.addSystem("Updat", tick)
 // @ts-expect-error addSystem requires a system
 app.addSystem(Update, query(Health))
+
+
+app.add(ThreeRenderPlugin({ systems: { cameras:false, resize: system(() => {}) } }))
+const native = getThree(app)
+const controls = new OrbitControls(native.camera, native.renderer.domElement)
+native.onDispose(() => controls.dispose())
+const player = app.world.spawn(Transform({ x:1 }), ThreeSync({ rotation:false }))
+const group: THREE.Group = native.attach(player, new THREE.Group())
+app.addSystem(Render, system(() => { group.rotation.y += 0.1 }).after(getThreeSystems(app).transforms))
+native.draw = ({renderer, scene, camera}) => renderer.render(scene, camera)
+setRenderBackend(app, { render(frame) {
+    const x: number | undefined = frame.transforms.get(player)?.x
+    // @ts-expect-error a snapshot is read only
+    frame.transforms.get(player)!.x++
+} })
+// @ts-expect-error use a native Object3D
+native.attach(player, {})
+// @ts-expect-error transform fields are numbers
+Transform({ y: false })
