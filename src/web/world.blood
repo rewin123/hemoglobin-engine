@@ -8,13 +8,17 @@ priv struct WebFields { words: Vec<u32> }
 priv struct WebColumn {
     width: u64
     pool: Pool<WebFields>
-    history: History = History {}
 }
 
 // Keep only data in the persistent handle. Unlike native Entry, these homogeneous
 // pools need no per-type function pointers, which cannot cross std.hot calls.
 priv struct WebWorld {
     entities: Entities = Entities {}
+    // IDs 0..2 identify the typed pools. Dynamic columns start at WEB_NATIVE.
+    transforms: Pool<Transform> = Pool<Transform> { id: 1 }
+    velocities: Pool<LinearVelocity> = Pool<LinearVelocity> { id: 2 }
+    rotations: Pool<LinearRotation> = Pool<LinearRotation> { id: 3 }
+    histories: Vec<History> = [History {}, History {}, History {}]
     columns: Vec<WebColumn> = []
     revision: u64 = 0
 }
@@ -33,7 +37,8 @@ pub fn web_revision(handle: u64) -> u64 {
 @export("hb_register")
 pub fn web_register(handle: u64, width: u32) -> u32 {
     std.hot.with_box_mut<WebWorld, u32>(handle) { mut w =>
-        let id = w.columns.len()
+        let id = w.histories.len()
+        w.histories.push(History {})
         w.columns.push(WebColumn { width: width.to_u64(), pool: Pool<WebFields> { id: id + 1 } })
         id.to_u32()
     }
@@ -53,10 +58,11 @@ pub fn web_spawn(handle: u64) -> u32 {
 pub fn web_despawn(handle: u64, index: u32) -> bool {
     std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
         let .Some(e) = live_entity(w.entities, index.to_u64()) else { return false }
-        for col in mut w.columns {
-            let _ = take(mut col.pool, e.slot)
-            forget_slot(mut col.history, e.slot)
-        }
+        let _ = take(mut w.transforms, e.slot)
+        let _ = take(mut w.velocities, e.slot)
+        let _ = take(mut w.rotations, e.slot)
+        for col in mut w.columns { let _ = take(mut col.pool, e.slot) }
+        for history in mut w.histories { forget_slot(mut history, e.slot) }
         release_entity(mut w.entities, e)
         true
     }
@@ -65,19 +71,25 @@ pub fn web_despawn(handle: u64, index: u32) -> bool {
 @export("hb_remove")
 pub fn web_remove(handle: u64, index: u32, kind: u32) -> bool {
     std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
-        if kind.to_u64() >= w.columns.len() { return false }
+        if kind.to_u64() >= w.histories.len() { return false }
         let id = kind.to_u64()
         let slot = index.to_u64()
-        if take(mut w.columns[id].pool, slot).is_none() { return false }
+        let removed = match id {
+            0 => take(mut w.transforms, slot).is_some(),
+            1 => take(mut w.velocities, slot).is_some(),
+            2 => take(mut w.rotations, slot).is_some(),
+            _ => take(mut w.columns[id - WEB_NATIVE].pool, slot).is_some(),
+        }
+        if !removed { return false }
         w.revision += 1
-        record_remove(mut w.columns[id].history, slot, w.revision)
+        record_remove(mut w.histories[id], slot, w.revision)
         true
     }
 }
 
 priv fn web_matches(w: WebWorld, slot: u64, ids: [u32], required: u64) -> bool {
     for i in 0..ids.len() {
-        let present = row(w.columns[ids[i].to_u64()].pool, slot) != 0
+        let present = web_row(w, ids[i].to_u64(), slot) != 0
         if present != (i < required) { return false }
     }
     true
@@ -101,7 +113,7 @@ pub fn web_query_since(handle: u64, ids: [u32], required: u32,
         let changes: Vec<(u64, Change)> = []
         for i in 0..(filters.len() / 2) {
             let id = filters[i * 2].to_u64()
-            if id >= w.columns.len() { return std.u32.MAX }
+            if id >= w.histories.len() { return std.u32.MAX }
             let change: Change = match filters[i * 2 + 1] {
                 0 => .Added,
                 1 => .Changed,
@@ -111,13 +123,13 @@ pub fn web_query_since(handle: u64, ids: [u32], required: u32,
             changes.push((id, change))
         }
         if required.to_u64() > ids.len() { return std.u32.MAX }
-        for id in ids { if id.to_u64() >= w.columns.len() { return std.u32.MAX } }
+        for id in ids { if id.to_u64() >= w.histories.len() { return std.u32.MAX } }
         let count: u64 = 0
         for slot in 0..w.entities.generations.len() {
             if live_entity(w.entities, slot).is_none() { continue }
             if web_matches(w, slot, ids, required.to_u64()) {
                 let include = for (id, change) in changes {
-                    if !matches_change(w.columns[id].history, slot, change, since) { break false }
+                    if !matches_change(w.histories[id], slot, change, since) { break false }
                 } else { true }
                 if !include { continue }
                 if count == out.len() { return std.u32.MAX }
@@ -132,8 +144,8 @@ pub fn web_query_since(handle: u64, ids: [u32], required: u32,
 @export("hb_read")
 pub fn web_read(handle: u64, kind: u32, slots: [u32], mut values: [u32]) -> bool {
     std.hot.with_box<WebWorld, bool>(handle) { w =>
-        if kind.to_u64() >= w.columns.len() { return false }
-        let col = w.columns[kind.to_u64()]
+        if kind.to_u64() < WEB_NATIVE || kind.to_u64() >= w.histories.len() { return false }
+        let col = w.columns[kind.to_u64() - WEB_NATIVE]
         if values.len() != slots.len() * col.width { return false }
         for i in 0..slots.len() {
             let at = row(col.pool, slots[i].to_u64())
@@ -146,11 +158,11 @@ pub fn web_read(handle: u64, kind: u32, slots: [u32], mut values: [u32]) -> bool
     }
 }
 
-priv fn write_fields(mut col: WebColumn, slots: [u32], values: [u32], revision: u64) {
+priv fn write_fields(mut col: WebColumn, mut history: History, slots: [u32], values: [u32], revision: u64) {
     for i in 0..slots.len() {
         let slot = slots[i].to_u64()
         let at = row(col.pool, slot)
-        record_insert(mut col.history, slot, revision, at == 0)
+        record_insert(mut history, slot, revision, at == 0)
         if at == 0 {
             let words = values[i * col.width..(i + 1) * col.width].to_vec()
             put(mut col.pool, slot, WebFields { words: move words })
@@ -165,13 +177,14 @@ priv fn write_fields(mut col: WebColumn, slots: [u32], values: [u32], revision: 
 @export("hb_write")
 pub fn web_write(handle: u64, kind: u32, slots: [u32], values: [u32]) -> bool {
     std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
-        if kind.to_u64() >= w.columns.len() { return false }
-        if values.len() != slots.len() * w.columns[kind.to_u64()].width { return false }
+        let id = kind.to_u64()
+        if id < WEB_NATIVE || id >= w.histories.len() { return false }
+        if values.len() != slots.len() * w.columns[id - WEB_NATIVE].width { return false }
         for index in slots {
             if live_entity(w.entities, index.to_u64()).is_none() { return false }
         }
         w.revision += 1
-        write_fields(mut w.columns[kind.to_u64()], slots, values, w.revision)
+        write_fields(mut w.columns[id - WEB_NATIVE], mut w.histories[id], slots, values, w.revision)
         true
     }
 }

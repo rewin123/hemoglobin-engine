@@ -1,8 +1,9 @@
+import { nativeTypes, nativeId } from "./native.js"
 import { component } from "./component.js"
 import { Commands, definition, entity, Frame, type System } from "./system.js"
 import type { Request, Response } from "./pool.js"
 
-async function run({ remote, schemas, batches, names }: Request): Promise<Response> {
+async function run({ remote, schemas, batches, names, nativeIds }: Request): Promise<Response> {
     try {
         const job: System = (await import(remote.url))[remote.name]
         const spec = job?.[definition]
@@ -25,10 +26,10 @@ async function run({ remote, schemas, batches, names }: Request): Promise<Respon
                 if (term === entity) return c !== null
                 if (!c || c.write !== ("write" in term)) return true
                 const type = "write" in term ? term.write : term
-                return JSON.stringify(type.schema) !== JSON.stringify(schemas[c.type])
+                return nativeId(type) !== nativeIds[c.type] || JSON.stringify(type.schema) !== JSON.stringify(schemas[c.type])
             })
         })) throw new TypeError("Mismatched worker queries for " + remote.name)
-        const frame = new Frame(schemas.map(schema => component(schema)), [])
+        const frame = new Frame(schemas.map((schema, i) => nativeTypes[nativeIds[i]] ?? component(schema)), [])
         try {
             await spec.run(...batches.map(batch => frame.bind(batch)))
             return {

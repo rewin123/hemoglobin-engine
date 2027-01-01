@@ -1,0 +1,15 @@
+namespace hb.transform_example
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let world = hb.World.new()
+    defer hb.World.close(move world)
+    world.insert_resource(hb.DeltaTime { seconds: 0.5 })
+    let ship = world.spawn((
+        hb.Transform.from_xyz(0.0, 1.0, 0.0),
+        hb.LinearVelocity { z: -8.0 },
+        hb.LinearRotation { y: 1.0 },
+    ))
+    world.run_system(hb.linear_motion.system)
+    let .Some(t) = world.get<hb.Transform>(ship) else { return }
+    std.sys.Stdio.write_out("z = ${t.translation.z}, quaternion y = ${t.rotation.y}\n")?
+}

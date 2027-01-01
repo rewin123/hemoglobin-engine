@@ -1,4 +1,5 @@
-import { decode, encode, layout, type ComponentType, type Bundle, type ComponentData, type ComponentValue } from "./component.js"
+import { nativeId, validateNative } from "./native.js"
+import { asRow, decode, encode, layout, type ReadComponent, type ComponentType, type Bundle, type ComponentValue } from "./component.js"
 import { Storage, load, type WasmSource } from "./wasm.js"
 import {
     Commands, definition, entity, identity, Frame,
@@ -8,6 +9,8 @@ import { runSchedule } from "./schedule.js"
 import { snapshot, type ResourceData, type ResourceType, type ResourceValue } from "./resource.js"
 import { WorkerPool } from "./pool.js"
 
+export { LinearVelocity, LinearVelocity as LinearVolcity, LinearRotation, type Vec3, type Quat } from "./native.js"
+export { DeltaTime, linearMotion } from "./motion.js"
 export { resource, Res, ResMut, type Resource, type ResourceType, type ResourceData, type ResourceValue } from "./resource.js"
 export { component, bundle, i32, u32, i64, u64, f32, f64, bool } from "./component.js"
 export type { FieldDefault } from "./fields.js"
@@ -28,8 +31,15 @@ export {
     type RenderBackend, type RenderFrame,
 } from "./render.js"
 
+function prepareOne({ component, fields }: ComponentValue) {
+    if (nativeId(component) < 0) return { component, data: encode(component, [fields], 1) }
+    const data = { ...fields }
+    validateNative(component, data)
+    return { component, data }
+}
+
 function prepare(items: Bundle[]) {
-    return items.flat().map(({ component, fields }) => ({ component, data: encode(component, [fields], 1) }))
+    return items.flat().map(prepareOne)
 }
 
 export class World {
@@ -103,9 +113,8 @@ export class World {
 
     #spawn(storage: Storage, components: ReturnType<typeof prepare>): Entity {
         const slot = storage.spawn()
-        const slots = Uint32Array.of(slot)
         try {
-            for (const { component, data } of components) storage.write(component, slots, data)
+            for (const { component, data } of components) storage.insert(component, slot, data)
         } catch (error) {
             storage.despawn(slot)
             throw error
@@ -125,25 +134,26 @@ export class World {
         return true
     }
 
-    insert(e: Entity, { component, fields }: ComponentValue): boolean {
+    insert(e: Entity, value: ComponentValue): boolean {
         const storage = this.#idle()
         if (!this.alive(e)) return false
-        storage.write(component, Uint32Array.of(e.index), encode(component, [fields], 1))
+        const { component, data } = prepareOne(value)
+        storage.insert(component, e.index, data)
         return true
     }
 
-    get<C extends ComponentType>(e: Entity, type: C): Readonly<ComponentData<C>> | undefined {
+    get<C extends ComponentType>(e: Entity, type: C): ReadComponent<C> | undefined {
         const storage = this.#open()
         if (!this.alive(e)) return undefined
         if (this.#scheduled) throw new Error("Use a declared query during a schedule")
         const current = this.#current?.changes.get(type)?.get(e.index)
-        if (current) return Object.freeze({ ...current }) as Readonly<ComponentData<C>>
+        if (current) return Object.freeze(asRow(type, { ...current })) as unknown as ReadComponent<C>
         const view = storage.read(type, Uint32Array.of(e.index))
-        if (!view) return undefined
-        return Object.freeze(decode(type, view, 0)) as Readonly<ComponentData<C>>
+        const value = view instanceof DataView ? decode(type, view, 0) : view?.read(e.index)
+        return value && Object.freeze(asRow(type, value)) as unknown as ReadComponent<C>
     }
 
-    remove<C extends ComponentType>(e: Entity, type: C): Readonly<ComponentData<C>> | undefined {
+    remove<C extends ComponentType>(e: Entity, type: C): ReadComponent<C> | undefined {
         const storage = this.#idle()
         const old = this.get(e, type)
         if (old && storage.remove(e.index, type)) return old
@@ -152,7 +162,9 @@ export class World {
 
     /** Publish edits and queued commands after the callback succeeds and its data validates. */
     runSystem<R>(spec: System<R> & (Extract<R, PromiseLike<unknown>> extends never ? unknown : never)): R {
-        this.#idle()
+        const storage = this.#idle()
+        const native = spec[definition].native
+        if (native) return native(storage, this.#resources)
         const frame = this.#current = new Frame([], this.#entities)
         try {
             const inputs = this.#inputs(spec, frame)
@@ -179,13 +191,17 @@ export class World {
     }
 
     async #execute(job: System) {
-        const { names, run, remote } = job[definition]
+        const { names, run, remote, native } = job[definition]
+        if (native) {
+            native(this.#open(), this.#resources)
+            return
+        }
         const frame = new Frame([], this.#entities)
         try {
             const batches = this.#inputs(job, frame)
             if (remote) {
                 const schemas = frame.types.map(type => type.schema)
-                const result = await this.#workers.run({ remote, schemas, batches, names })
+                const result = await this.#workers.run({ remote, schemas, batches, names, nativeIds: frame.types.map(nativeId) })
                 if ("error" in result) throw new Error(result.error)
                 for (const [type, rows] of result.changes) frame.changes.set(frame.types[type], rows)
                 for (const [i, fields] of result.resources) {
@@ -206,7 +222,7 @@ export class World {
         const { params, id, names } = job[definition]
         return params.map((p, i) => {
             if (p === Commands) return null
-            if (!("resource" in p)) return this.#batch(p, frame, id)
+            if (!("resource" in p)) return this.#batch(p, frame, id, !!job[definition].remote)
             const value = this.#resources.get(p.resource)
             if (!value) throw new Error("Missing resource for parameter " + (names?.[i] ?? i))
             return { fields: p.write ? { ...value } : value, schema: p.resource.schema, write: p.write }
@@ -228,8 +244,7 @@ export class World {
                 const prepared = prepare(items)
                 frame.enqueue(() => {
                     if (!this.alive(e)) return
-                    const slots = Uint32Array.of(e.index)
-                    for (const { component, data } of prepared) storage.write(component, slots, data)
+                    for (const { component, data } of prepared) storage.insert(component, e.index, data)
                 })
             },
             remove: (e, type) => {
@@ -252,24 +267,29 @@ export class World {
                 resources.set(p.resource, snapshot(p.resource, input.fields))
             }
         }
-        const batches = Array.from(frame.changes, ([type, rows]) => ({
-            type, slots: Uint32Array.from(rows.keys()), data: encode(type, rows.values(), rows.size),
-        }))
         const storage = this.#open()
-        for (const batch of batches) storage.write(batch.type, batch.slots, batch.data)
+        const edits = Array.from(frame.changes, ([type, rows]) => {
+            if (nativeId(type) >= 0) {
+                for (const data of rows.values()) validateNative(type, data)
+                return () => storage.publish(type, rows)
+            }
+            const slots = Uint32Array.from(rows.keys()), data = encode(type, rows.values(), rows.size)
+            return () => storage.write(type, slots, data)
+        })
+        for (const apply of edits) apply()
         for (const [type, fields] of resources) this.#resources.set(type, fields)
         if (params.some(p => p !== Commands && "changes" in p && p.changes.length)) this.#seen.set(id, storage.revision())
         for (const apply of frame.pending) apply()
     }
 
-    #batch(q: Query, frame: Frame, id: object): Batch {
+    #batch(q: Query, frame: Frame, id: object, remote: boolean): Batch {
         const storage = this.#open()
         const slots = storage.select(q, this.#entities.length, this.#seen.get(id) ?? this.#baseline)
         const columns = q.terms.map(term => {
             if (term === entity) return null
             const write = "write" in term
             const type = write ? term.write : term
-            const data = storage.read(type, slots)
+            const data = storage.read(type, slots, remote)
             if (!data) throw new Error("Missing component in a matching row")
             let id = frame.types.indexOf(type)
             if (id < 0) id = frame.types.push(type) - 1

@@ -1,5 +1,7 @@
 import { isResourceAccess, type ResourceAccess, type ResourceData, type ResourceType } from "./resource.js"
-import { decode, layout, type ComponentType, type ComponentData, type Data, type Bundle } from "./component.js"
+import type { NativeColumn } from "./native.js"
+import type { Storage } from "./wasm.js"
+import { asRow, decode, layout, type ReadComponent, type ComponentType, type ComponentData, type Data, type Bundle } from "./component.js"
 
 export const entity = Symbol("entity")
 export const Entity: typeof entity = entity
@@ -10,7 +12,7 @@ type Write<C extends ComponentType = ComponentType> = { readonly write: C }
 type Term = ComponentType | Write | typeof entity
 type Item<T> = T extends typeof entity ? Entity :
     T extends Write<infer C> ? ComponentData<C> :
-    T extends ComponentType ? Readonly<ComponentData<T>> : never
+    T extends ComponentType ? ReadComponent<T> : never
 
 export function mut<C extends ComponentType>(type: C): Write<C> {
     layout(type)
@@ -138,6 +140,7 @@ interface Definition<R> {
     readonly predecessors: readonly object[]
     readonly successors: readonly object[]
     readonly remote?: Remote
+    readonly native?: (storage: Storage, resources: ReadonlyMap<ResourceType, Readonly<Data>>) => R
 }
 export interface System<R = unknown> {
     readonly [definition]: Definition<R>
@@ -158,6 +161,7 @@ function configure<R>(spec: Definition<R>): System<R> {
             ...spec, successors: Object.freeze([...spec.successors, other[definition].id]),
         }),
         inWorker: (url: string | URL, name: string) => {
+            if (spec.native) throw new TypeError("Native systems require the owning thread")
             if (spec.params.includes(Commands)) throw new TypeError("Commands require the owning thread")
             return configure({ ...spec, remote: Object.freeze({ url: new URL(url).href, name }) })
         },
@@ -216,11 +220,20 @@ export function system<R>(...args: unknown[]): System<R> {
     })
 }
 
-// A frame only contains copies from WASM. Type indices are local to the job,
-// so even components with identical field schemas remain distinct.
+// Native jobs declare access for scheduling, then execute inside the owning
+// WASM instance. No query preparation or JS iteration is needed.
+export function nativeSystem(params: Param[], run: NonNullable<Definition<void>["native"]>): System<void> {
+    return configure<void>({
+        id: Object.freeze({}), params: Object.freeze(params), native: run,
+        run() { throw new Error("Expected a native system") },
+        predecessors: Object.freeze([]), successors: Object.freeze([]),
+    })
+}
+
+// Type indices are local to the job, even for identical layouts.
 export interface Batch {
     slots: Uint32Array
-    columns: ({ type: number; write: boolean; data: DataView } | null)[]
+    columns: ({ type: number; write: boolean; data: DataView | NativeColumn } | null)[]
 }
 export type ResourceInput = { fields: Data; schema: ResourceType["schema"]; write: boolean }
 export type Input = Batch | ResourceInput | null
@@ -261,9 +274,13 @@ export class Frame {
                         if (!column) return entities[slot] ??= Object.freeze({ index: slot, [identity]: true as const })
                         const type = types[column.type]
                         const pending = changes.get(type)?.get(slot)
-                        if (!column.write) return Object.freeze(pending ? { ...pending } : decode(type, column.data, i))
-                        if (pending) return pending
-                        const value = decode(type, column.data, i)
+                        if (column.write && pending) return pending
+                        const raw = pending ? { ...pending } : column.data instanceof DataView
+                            ? decode(type, column.data, i) : column.data.read(slot)
+                        if (!raw) throw new Error("Missing component in a matching row")
+                        const value = asRow(type, raw)
+                        if (!column.write) return Object.freeze(value)
+                        if (!(column.data instanceof DataView)) Object.seal(value)
                         if (!changes.has(type)) changes.set(type, new Map())
                         changes.get(type)!.set(slot, value)
                         return value

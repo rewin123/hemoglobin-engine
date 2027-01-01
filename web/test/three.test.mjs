@@ -3,6 +3,12 @@ import assert from "node:assert/strict"
 import * as T from "three"
 import {
     App,
+    DeltaTime,
+    LinearRotation,
+    LinearVelocity,
+    Update,
+    linearMotion,
+    getRenderFrame,
     Last,
     Render,
     Transform,
@@ -19,14 +25,7 @@ import {
     setRenderBackend,
     component,
 } from "hemoglobin-engine"
-import {
-    THREE,
-    ThreeRenderPlugin,
-    getThree,
-    getThreeSystems,
-    ThreeSync,
-    ThreeBackend,
-} from "hemoglobin-engine/three"
+import { THREE, ThreeRenderPlugin, getThree, getThreeSystems, ThreeSync, ThreeBackend } from "hemoglobin-engine/three"
 
 // Run real Three.js scenes in Node. Only the final GL device is substituted.
 async function setup(t, options = {}) {
@@ -230,4 +229,20 @@ test("replace a single system and reuse native geometry and materials by ID", as
     assert.equal(released, 0)
     geometry.dispose()
     material.dispose()
+})
+
+test("native quaternion motion reaches attached Three.js objects and snapshots stay stable", async (t) => {
+    const { app, three } = await setup(t)
+    const e = app.world.spawn(Transform({ sx: 3 }), LinearVelocity({ y: 5 }), LinearRotation({ y: Math.PI }))
+    const obj = three.attach(e, new T.Object3D())
+    app.addResource(DeltaTime({ seconds: 0.5 }))
+    app.addSystem(Update, linearMotion)
+    await app.update()
+    const saved = getRenderFrame(app).transforms.get(e)
+    assert.equal(obj.position.y, 2.5)
+    assert.equal(obj.scale.x, 3)
+    assert.ok(Math.abs(obj.quaternion.y - Math.SQRT1_2) < 1e-5)
+    await app.update()
+    assert.equal(obj.position.y, 5)
+    assert.equal(saved.translation.y, 2.5)
 })

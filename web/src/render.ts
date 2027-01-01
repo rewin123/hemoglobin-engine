@@ -1,22 +1,10 @@
 import { Extract, Present, type App, type Plugin } from "./app.js"
-import { component, bool, f32, i32, u32, type ComponentData, type ComponentType } from "./component.js"
+import { component, bool, f32, i32, u32, type ReadComponent, type ComponentType } from "./component.js"
 import { Entity, Query, system } from "./system.js"
+import { Transform } from "./native.js"
 
-/** Local position, XYZ Euler angles in radians and scale. */
-export const Transform = component(
-    {
-        x: f32,
-        y: f32,
-        z: f32,
-        rx: f32,
-        ry: f32,
-        rz: f32,
-        sx: f32,
-        sy: f32,
-        sz: f32,
-    },
-    { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 },
-)
+export { Transform }
+
 export const Mesh = component({ id: u32 })
 export const Material = component({ id: u32 })
 export const Visibility = component({ visible: bool })
@@ -50,7 +38,7 @@ export const Light = component(
     },
 )
 
-type Column<T extends ComponentType> = ReadonlyMap<Entity, Readonly<ComponentData<T>>>
+type Column<T extends ComponentType> = ReadonlyMap<Entity, ReadComponent<T>>
 
 /** Complete snapshots, including on the first frame after a backend switch.
  * Keys are stable entity handles, never reusable integer slots. */

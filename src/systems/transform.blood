@@ -1,0 +1,68 @@
+namespace hb
+
+// These records also form the f32 layout of the corresponding WebAssembly pools.
+@repr(C) @derive(Copy)
+pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+/// Unit quaternion in (x, y, z, w) order. The default is the identity.
+@repr(C) @derive(Copy)
+pub struct Quat {
+    pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0
+}
+
+/// Local translation, orientation and non-uniform scale.
+@repr(C) @derive(Component, Copy)
+pub struct Transform {
+    pub translation: Vec3 = Vec3 {}
+    pub rotation: Quat = Quat {}
+    pub scale: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+/// Displacement per second along parent axes.
+@repr(C) @derive(Component, Copy)
+pub struct LinearVelocity { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+/// Angular velocity vector in local coordinates, in radians per second.
+@repr(C) @derive(Component, Copy)
+pub struct LinearRotation { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+@derive(Copy)
+pub struct DeltaTime { pub seconds: f32 = 0.0 }
+
+pub fn Transform.from_xyz(x: f32, y: f32, z: f32) -> Transform {
+    Transform { translation: Vec3 { x, y, z } }
+}
+
+priv fn translate_by(mut t: Transform, v: LinearVelocity, dt: f32) {
+    t.translation.x += v.x * dt
+    t.translation.y += v.y * dt
+    t.translation.z += v.z * dt
+}
+
+// Postmultiply by the local axis-angle increment, then remove accumulated drift.
+priv fn rotate_by(mut t: Transform, v: LinearRotation, dt: f32) {
+    let speed = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
+    if speed == 0.0 { return }
+    let (s, c) = (speed * dt * 0.5).sin_cos()
+    let k = s / speed
+    let q = t.rotation
+    let x = c * q.x + k * (q.w * v.x + q.y * v.z - q.z * v.y)
+    let y = c * q.y + k * (q.w * v.y + q.z * v.x - q.x * v.z)
+    let z = c * q.z + k * (q.w * v.z + q.x * v.y - q.y * v.x)
+    let w = c * q.w - k * (q.x * v.x + q.y * v.y + q.z * v.z)
+    let n = (x * x + y * y + z * z + w * w).sqrt()
+    if n > 0.0 { t.rotation = Quat { x: x / n, y: y / n, z: z / n, w: w / n } }
+}
+
+/// Opt in with a DeltaTime resource. Translation and rotation are independent.
+@derive(System)
+pub fn linear_motion(
+    time: Res<DeltaTime>,
+    moving: SystemQuery<(Mut<Transform>, LinearVelocity)>,
+    spinning: SystemQuery<(Mut<Transform>, LinearRotation)>
+) {
+    let .Some(dt) = time.get() else { return }
+    if dt.seconds <= 0.0 || !dt.seconds.is_finite() { return }
+    moving.each { mut t, v => translate_by(mut t, v, dt.seconds) }
+    spinning.each { mut t, v => rotate_by(mut t, v, dt.seconds) }
+}

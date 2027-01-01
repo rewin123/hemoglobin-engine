@@ -1,3 +1,4 @@
+import { DeltaTime, LinearRotation, LinearVelocity, linearMotion, type Quat } from "hemoglobin-engine"
 import { Commands, plugin, resource, Res, ResMut, u32, f32 } from "hemoglobin-engine"
 import { App, Startup, Update, type Plugin } from "hemoglobin-engine"
 import { Schedule, bool, component, entity, f64, i32, i64, mut, query, system, type Entity, type World } from "hemoglobin-engine"
@@ -154,3 +155,21 @@ app.addResource(Health({ hp: 3 }))
 const points: number | undefined = world.getResource(Score)?.points
 // @ts-expect-error immutable snapshot
 world.getResource(Score)!.points++
+
+const actor = world.spawn(Transform({ translation: { x: 1 }, scale: { y: 2 } }), LinearVelocity({ z: -3 }), LinearRotation())
+world.insertResource(DeltaTime({ seconds: 1/60 }))
+world.runSystem(linearMotion)
+const quaternion: Readonly<Quat> = world.get(actor, Transform)!.rotation
+// @ts-expect-error the read-only row also protects nested vectors
+world.get(actor, Transform)!.translation.x++
+system(query(mut(Transform), LinearRotation), rows => {
+    for (const [pose, spin] of rows) {
+        pose.rotation = quaternion
+        pose.scale.z = 1
+        pose.translation.x += spin.y
+        // @ts-expect-error velocity is read-only
+        spin.x++
+    }
+})
+// @ts-expect-error malformed quaternion
+Transform({ rotation: { x: 0, y: 0, z: 0 } })

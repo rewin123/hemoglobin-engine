@@ -1,0 +1,31 @@
+namespace hb
+
+// The FFI only reveals the location of Blood-owned memory. Pointers expire
+// on structural edits. The adapter never hands them to game code or workers.
+priv extern service WebAddress {
+    fn rows(v: [u64]) -> u64 = "hb_slice_address"
+    fn transforms(v: [Transform]) -> u64 = "hb_slice_address"
+    fn velocities(v: [LinearVelocity]) -> u64 = "hb_slice_address"
+    fn rotations(v: [LinearRotation]) -> u64 = "hb_slice_address"
+}
+
+@export("hb_native_view")
+pub fn web_native_view(handle: u64, kind: u32, mut out: [u32]) -> bool needs { WebAddress } {
+    if out.len() != 4 { return false }
+    std.hot.with_box<WebWorld, bool>(handle) { w =>
+        let (values, rows, count, stride) = match kind {
+            0 => (WebAddress.transforms(w.transforms.values), WebAddress.rows(w.transforms.rows),
+                w.transforms.rows.len(), std.mem.size_of<Transform>()),
+            1 => (WebAddress.velocities(w.velocities.values), WebAddress.rows(w.velocities.rows),
+                w.velocities.rows.len(), std.mem.size_of<LinearVelocity>()),
+            2 => (WebAddress.rotations(w.rotations.values), WebAddress.rows(w.rotations.rows),
+                w.rotations.rows.len(), std.mem.size_of<LinearRotation>()),
+            _ => return false,
+        }
+        out[0] = values.to_u32()
+        out[1] = rows.to_u32()
+        out[2] = count.to_u32()
+        out[3] = stride.to_u32()
+        true
+    }
+}

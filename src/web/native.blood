@@ -1,0 +1,64 @@
+namespace hb
+
+priv const WEB_NATIVE: u64 = 3
+
+priv fn web_row(w: WebWorld, id: u64, slot: u64) -> u64 {
+    match id {
+        0 => row(w.transforms, slot),
+        1 => row(w.velocities, slot),
+        2 => row(w.rotations, slot),
+        _ => row(w.columns[id - WEB_NATIVE].pool, slot),
+    }
+}
+
+@export("hb_native_insert")
+pub fn web_native_insert(handle: u64, kind: u32, index: u32) -> bool {
+    std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
+        let slot = index.to_u64()
+        let id = kind.to_u64()
+        if id >= WEB_NATIVE || live_entity(w.entities, slot).is_none() { return false }
+        let fresh = web_row(w, id, slot) == 0
+        if fresh {
+            match id {
+                0 => put(mut w.transforms, slot, Transform {}),
+                1 => put(mut w.velocities, slot, LinearVelocity {}),
+                _ => put(mut w.rotations, slot, LinearRotation {}),
+            }
+        }
+        w.revision += 1
+        record_insert(mut w.histories[id], slot, w.revision, fresh)
+        true
+    }
+}
+
+// Mut queries publish only the slots they actually visited. Values are already
+// in their native column. The slot list contains no component payload.
+@export("hb_native_changed")
+pub fn web_native_changed(handle: u64, kind: u32, slots: [u32]) -> bool {
+    std.hot.with_box_mut<WebWorld, bool>(handle) { mut w =>
+        let id = kind.to_u64()
+        if id >= WEB_NATIVE { return false }
+        for slot in slots { if web_row(w, id, slot.to_u64()) == 0 { return false } }
+        w.revision += 1
+        for slot in slots { record_insert(mut w.histories[id], slot.to_u64(), w.revision, false) }
+        true
+    }
+}
+
+/// One call per system, with the same kernels as hb.linear_motion.
+@export("hb_linear_motion")
+pub fn web_linear_motion(handle: u64, dt: f32) {
+    if dt <= 0.0 || !dt.is_finite() { return }
+    std.hot.with_box_mut<WebWorld, ()>(handle) { mut w =>
+        w.revision += 1
+        for i in 0..w.transforms.values.len() {
+            let slot = w.transforms.slots[i]
+            let v = row(w.velocities, slot)
+            let r = row(w.rotations, slot)
+            if v == 0 && r == 0 { continue }
+            if v != 0 { translate_by(mut w.transforms.values[i], w.velocities.values[v - 1], dt) }
+            if r != 0 { rotate_by(mut w.transforms.values[i], w.rotations.values[r - 1], dt) }
+            record_insert(mut w.histories[0], slot, w.revision, false)
+        }
+    }
+}

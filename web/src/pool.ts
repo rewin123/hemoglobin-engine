@@ -4,6 +4,7 @@ import type { Input, Remote } from "./system.js"
 export type Request = {
     remote: Remote
     schemas: ComponentType["schema"][]
+    nativeIds: number[]
     batches: Input[]
     names?: readonly string[]
 }
@@ -54,7 +55,7 @@ export class WorkerPool {
         this.#slots.add(slot)
         const buffers = request.batches.flatMap(b => b && "columns" in b ? [
             b.slots.buffer as ArrayBuffer,
-            ...b.columns.flatMap(c => c ? [c.data.buffer as ArrayBuffer] : []),
+            ...b.columns.flatMap(c => c?.data instanceof DataView ? [c.data.buffer as ArrayBuffer] : []),
         ] : [])
         return new Promise<Response>((resolve, reject) => {
             slot.pending = { resolve, reject }

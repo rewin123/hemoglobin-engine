@@ -137,7 +137,7 @@ function createSystems(app: App, options: ThreeSystemOptions): ThreeSystems {
         const t = frame.transforms.get(entity)
         if (!t) return
         if (flags?.position !== false) object.position.set(t.x, t.y, t.z)
-        if (flags?.rotation !== false) object.rotation.set(t.rx, t.ry, t.rz, "XYZ")
+        if (flags?.rotation !== false) object.quaternion.set(t.qx, t.qy, t.qz, t.qw)
         if (flags?.scale !== false) object.scale.set(t.sx, t.sy, t.sz)
     })
     const visibility = channel("visibility", (object, entity, frame, flags) => {

@@ -1,0 +1,40 @@
+namespace hb
+
+test "native transform starts at identity and moves only with its own velocity or spin" {
+    let w = World.new()
+    defer World.close(move w)
+    let t = Transform {}
+    assert t.translation.x == 0.0 && t.rotation.w == 1.0
+    assert t.scale.x == 1.0 && t.scale.y == 1.0 && t.scale.z == 1.0
+    let moving = w.spawn((Transform.from_xyz(1.0, 2.0, 3.0), LinearVelocity { x: 4.0, z: -2.0 }))
+    let spinning = w.spawn((Transform {}, LinearRotation { y: 3.14159265 }))
+    let both = w.spawn((Transform {}, LinearRotation { z: 2.0 }, LinearVelocity { y: -2.0 }))
+    let only_velocity = w.spawn(LinearVelocity { x: 1.0 })
+    w.run_system(linear_motion.system)
+    let .Some(initial) = w.get<Transform>(moving) else { assert false; return }
+    assert initial.translation.x == 1.0
+    w.insert_resource(DeltaTime { seconds: 0.5 })
+    w.run_system(linear_motion.system)
+    let .Some(m) = w.get<Transform>(moving) else { assert false; return }
+    assert m.translation.x == 3.0 && m.translation.y == 2.0 && m.translation.z == 2.0
+    assert m.rotation.w == 1.0
+    let .Some(r) = w.get<Transform>(spinning) else { assert false; return }
+    assert r.rotation.y > 0.707 && r.rotation.y < 0.708
+    assert r.rotation.w > 0.707 && r.rotation.w < 0.708
+    let .Some(a) = w.get<Transform>(both) else { assert false; return }
+    assert a.translation.y == -1.0 && a.rotation.z > 0.47 && a.rotation.z < 0.49
+    assert w.get<Transform>(only_velocity).is_none()
+}
+
+test "linear motion runs on the scheduled pools, preserving scale and removed velocities" {
+    let app = App.new()
+    defer App.close(move app)
+    app.add_resource(DeltaTime { seconds: 0.25 })
+    let e = app.world.spawn((Transform { scale: Vec3 { x: 3.0 } }, LinearVelocity { y: 8.0 }))
+    app.add_system(.Update, linear_motion.scheduled())
+    app.update()?
+    let _ = app.world.remove<LinearVelocity>(e)
+    app.update()?
+    let .Some(t) = app.world.get<Transform>(e) else { assert false; return }
+    assert t.translation.y == 2.0 && t.scale.x == 3.0
+}

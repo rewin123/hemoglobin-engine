@@ -14,7 +14,30 @@ export interface ComponentType<S extends Schema = Schema> {
 }
 
 export type ComponentValue = { readonly component: ComponentType; readonly fields: Data }
-export type ComponentData<C extends ComponentType> = Fields<C["schema"]>
+declare const rowType: unique symbol
+export type ComponentData<C extends ComponentType> = C extends { readonly [rowType]: infer Row }
+    ? Row : Fields<C["schema"]>
+export type ReadComponent<C extends ComponentType> = {
+    readonly [K in keyof ComponentData<C>]: Readonly<ComponentData<C>[K]>
+}
+
+// Preserve component identity and inference while giving a packed record a richer input and row API.
+export type RowComponent<C extends ComponentType, Input, Row> = ComponentType<C["schema"]> &
+    { readonly [rowType]: Row; (input?: Input): ComponentValue }
+export function withRow<C extends ComponentType, Input, Row>(
+    base: C, init: (input?: Input) => Data, row: (data: Data) => Row,
+): RowComponent<C, Input, Row> {
+    const create = (input?: Input): ComponentValue => ({ component: result, fields: init(input) })
+    const result = Object.assign(create, base) as unknown as RowComponent<C, Input, Row>
+    layouts.set(result, layout(base))
+    views.set(result, row)
+    return Object.freeze(result)
+}
+const views = new WeakMap<ComponentType, (data: Data) => unknown>()
+export function asRow(type: ComponentType, data: Data): Data {
+    const view = views.get(type)
+    return view ? view(data) as Data : data
+}
 
 type Field = { key: string; kind: Scalar; offset: number }
 const layouts = new WeakMap<ComponentType, { fields: Field[]; words: number }>()

@@ -2,6 +2,6 @@ Package {
     name: "hb"
     version: "0.1.0"
     entry: "hb.main"
-    ffi: Ffi { symbols: ["hb_*"] }
+    ffi: Ffi { symbols: ["hb_*"], common: Link { c_sources: ["web/bridge/address.c"] } }
     toolchain: "0.0.28"
 }

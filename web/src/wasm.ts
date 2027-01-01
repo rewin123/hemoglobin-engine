@@ -1,5 +1,6 @@
+import { nativeId, NativeColumn } from "./native.js"
 import type { Query } from "./system.js"
-import { layout, type ComponentType } from "./component.js"
+import { encode, layout, type ComponentType, type Data } from "./component.js"
 
 interface Engine {
     memory: WebAssembly.Memory
@@ -8,6 +9,10 @@ interface Engine {
     blood_free(ptr: number, bytes: number): void
     hb_new(): bigint
     hb_close(world: bigint): number
+    hb_native_view(world: bigint, kind: number, info: number, length: number): boolean
+    hb_native_insert(world: bigint, kind: number, slot: number): boolean
+    hb_native_changed(world: bigint, kind: number, slots: number, n: number): boolean
+    hb_linear_motion(world: bigint, seconds: number): void
     hb_register(world: bigint, words: number): number
     hb_spawn(world: bigint): number
     hb_despawn(world: bigint, slot: number): number
@@ -34,8 +39,8 @@ export async function load(source: WasmSource = new URL("./hb.wasm", import.meta
     return WebAssembly.compile(await response.arrayBuffer())
 }
 
-// A world owns an instance and one reusable transfer buffer. Only copies leave
-// this module. Any call into Blood can grow memory and detach earlier JS views.
+// Native columns live in the instance. The scratch buffer is only for slot
+// metadata and dynamic schemas. Any call into Blood can grow memory.
 export class Storage {
     readonly #wasm: Engine
     readonly #handle: bigint
@@ -58,7 +63,8 @@ export class Storage {
     #id(type: ComponentType) {
         let id = this.#ids.get(type)
         if (id === undefined) {
-            id = this.#wasm.hb_register(this.#handle, layout(type).words) >>> 0
+            id = nativeId(type)
+            if (id < 0) id = this.#wasm.hb_register(this.#handle, layout(type).words) >>> 0
             this.#ids.set(type, id)
         }
         return id
@@ -102,7 +108,43 @@ export class Storage {
         return new Uint32Array(this.#wasm.memory.buffer, out, n).slice()
     }
 
-    read(type: ComponentType, slots: Uint32Array) {
+    motion(seconds: number) {
+        this.#wasm.hb_linear_motion(this.#handle, seconds)
+    }
+
+    native(type: ComponentType) {
+        const ptr = this.#reserve(4)
+        if (!this.#wasm.hb_native_view(this.#handle, this.#id(type), ptr, 4)) throw new Error("Missing native pool")
+        return new NativeColumn(this.#wasm.memory, type, new Uint32Array(this.#wasm.memory.buffer, ptr, 4))
+    }
+
+    insert(type: ComponentType, slot: number, value: Uint32Array | Data) {
+        if (value instanceof Uint32Array) return this.write(type, Uint32Array.of(slot), value)
+        if (!this.#wasm.hb_native_insert(this.#handle, this.#id(type), slot)) throw new Error("Invalid native insert")
+        this.native(type).write(slot, value)
+    }
+
+    publish(type: ComponentType, rows: Map<number, Data>) {
+        const ptr = this.#reserve(rows.size)
+        const column = this.native(type)
+        const slots = new Uint32Array(this.#wasm.memory.buffer, ptr, rows.size)
+        let i = 0
+        for (const [slot, data] of rows) {
+            column.write(slot, data)
+            slots[i++] = slot
+        }
+        if (!this.#wasm.hb_native_changed(this.#handle, this.#id(type), ptr, rows.size)) {
+            throw new Error("Invalid native edit")
+        }
+    }
+
+    read(type: ComponentType, slots: Uint32Array, remote = false) {
+        if (nativeId(type) >= 0) {
+            const column = this.native(type)
+            if (!remote) return column
+            // Workers have a different memory. Send only selected rows, never the WASM buffer.
+            return new DataView(encode(type, Array.from(slots, slot => column.read(slot)!), slots.length).buffer)
+        }
         const id = this.#id(type)
         const words = slots.length * layout(type).words
         const ptr = this.#reserve(slots.length + words)
