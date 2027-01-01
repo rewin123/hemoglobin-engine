@@ -55,10 +55,11 @@ export async function atmosphere() {
         pressure[i] = 101
     }
     const hole = 4*row[breach]+3
-    let selected = 0
+    let selected = 0, lastLoad
     return {
         pressure, tiles, closed, row, air,
         get leaking() { return air[hole] !== 0 },
+        get lastLoad() { return lastLoad },
         get mod() { return selected },
         puncture(open) { air[hole] = open ? 1 : 0 },
         toggle(tile) {
@@ -71,14 +72,19 @@ export async function atmosphere() {
         },
         async load(index, signal) {
             const url = mods[index].url
-            let source = base
+            let source = base, download
             if (url) {
                 const response = await fetch(url,{signal})
                 if (!response.ok) throw new Error("Mod download failed")
                 source = await response.text()
+                if (url.protocol === "https:" || url.protocol === "http:") {
+                    download = { file: url.pathname.split("/").pop(), status: response.status }
+                }
             }
             signal?.throwIfAborted()
-            model.replace(source)
+            const wasmBytes = model.replace(source)
+            // Publish the receipt only after the new system is active.
+            lastLoad = download && { ...download, wasmBytes }
             selected = index
         },
         step(people) {

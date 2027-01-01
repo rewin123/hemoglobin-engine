@@ -10,7 +10,11 @@ export async function simulation(count, source, columns) {
         count: group.count,
         data: name => group.data(name),
         step: (...args) => group.step(...args),
-        replace: text => group.replace(compile(text)),
+        replace(text) {
+            const program = compile(text)
+            group.replace(program)
+            return program.bytes.byteLength
+        },
         dispose: () => group.close(),
     }
 }

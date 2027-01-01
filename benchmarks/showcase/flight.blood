@@ -1,0 +1,28 @@
+namespace hb.flight_build
+
+// Same dev executable as bevy/src/main.rs. The benchmark times builds, not this loop.
+@derive(hb.System)
+pub fn fly(birds: hb.SystemQuery<(hb.Mut<hb.Transform>, hb.LinearVelocity)>) {
+    birds.each { mut p, v =>
+        p.translation.x += v.x * (1.0 / 64.0)
+        p.translation.y += v.y * (1.0 / 64.0)
+        p.translation.z += v.z * (1.0 / 64.0)
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let w = hb.World.new()
+    defer hb.World.close(move w)
+    let ids = Vec.with_capacity<hb.Entity>(100000)
+    let velocity = hb.LinearVelocity { x: 64.0, y: 128.0, z: -64.0 }
+    for _ in 0..100000 { ids.push(w.spawn((hb.Transform {}, velocity))) }
+    for _ in 0..4 { w.run_system(fly.system) }
+    let sum = hb.Vec3 {}
+    for id in ids {
+        let .Some(t) = w.get<hb.Transform>(id) else { return }
+        sum.x += t.translation.x
+        sum.y += t.translation.y
+        sum.z += t.translation.z
+    }
+    std.sys.Stdio.write_out("${sum.x.to_bits()} ${sum.y.to_bits()} ${sum.z.to_bits()}\n")?
+}

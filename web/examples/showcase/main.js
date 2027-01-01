@@ -130,7 +130,7 @@ bench.onclick = async () => {
         const { js, blood, bevy, bitecs } = await benchmark()
         if (id === ticket) results.textContent = "100,000 birds · JS Float32Array " + js.toFixed(3)
             + " ms · Blood WASM " + blood.toFixed(3) + " ms · bitECS " + bitecs.toFixed(3) + " ms · Bevy ECS WASM " + bevy.toFixed(3)
-            + " ms · Median per step over 20 batches, rendering excluded. All coordinates match."
+            + " ms · Median per step over 20 batches, rendering excluded. All coordinates match. The same renderer produced four identical final frames."
     } catch (error) {
         if (id === ticket) results.textContent = error.message
     } finally {

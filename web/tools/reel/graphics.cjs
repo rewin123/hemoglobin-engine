@@ -1,5 +1,5 @@
 // Composition in the browser. Timings are from benchmarks/showcase.
-module.exports = ({bench, build}) => {
+module.exports = ({bench, build, demoHost}) => {
     const out = document.createElement("canvas")
     out.width=1280;out.height=720
     const g = out.getContext("2d", {alpha:false})
@@ -86,19 +86,21 @@ module.exports = ({bench, build}) => {
         g.restore()
     }
     function overview(t) {
-        const shadow=g.createLinearGradient(0,268,0,720)
+        const shadow=g.createLinearGradient(0,215,0,720)
         shadow.addColorStop(0,"#0b0e2000")
-        shadow.addColorStop(.48,"#0b0e20d6")
+        shadow.addColorStop(.33,"#0b0e20e8")
         shadow.addColorStop(1,"#0b0e20ff")
-        rect(0,268,1280,452,shadow)
+        rect(0,215,1280,505,shadow)
         float(t+.25,4.75,()=>{
-            icon(66,368,36)
-            label("HEMOGLOBIN ENGINE",110,398,22,white,700,"monospace")
-            label("Blood vs. JS, bitECS & Bevy ECS",61,477,65)
+            icon(66,304,38)
+            label("HEMOGLOBIN ENGINE",111,335,25,white,700,"monospace")
+            const headline=label("100,000 birds.",61,418,76)
+            label("Edit their flight live.",82+headline,418,70,mint)
+            label("Blood vs. JS, bitECS & Bevy ECS",63,477,39,white,600)
             const topics=[
                 ["Runtime","performance",mint],
                 ["Build time","& cache","#ffbe76"],
-                ["In-browser","WASM compilation","#bda5ff"],
+                ["Browser","WASM compiler","#bda5ff"],
                 ["Online","mod loading","#77dfff"],
             ]
             topics.forEach(([title,detail,color],i)=>{
@@ -109,23 +111,22 @@ module.exports = ({bench, build}) => {
                 rect(x,511,272,2,"#45465d")
                 rect(x,511,Math.max(1,272*progress),3,color)
                 topicIcon(i,x+26,565,color,t)
-                label(title,x,626,30,white)
-                label(detail,x,661,29,color)
+                label(title,x,619,32,white)
+                label(detail,x,660,32,color)
                 g.restore()
             })
         })
     }
     function flightLabel(t, duration, boosted) {
         float(t,duration,()=>{
-            rect(52,550,499,119,"#0c1225f2",19)
             const colour=boosted?"#ffca77":mint
-            rect(71,567,137,84,colour,12)
-            label(boosted?"20×":"1×",139,628,52,ink,800,"Arial","center")
-            label("100,000 birds",231,602,37)
-            label(boosted?"After recompiling":"Original speed",232,637,24,colour,600)
+            rect(52,538,504,127,"#0c1225f4",19)
+            const w=label("Flight speed",78,598,51)
+            label(boosted?"20×":"1×",97+w,598,55,colour,800)
+            label(boosted?"100,000 birds   /   live edit":"100,000 birds   /   original",80,642,29,colour,600)
         })
     }
-    function code(line,x,y) {
+    function code(line,x,y,size=23) {
         const tokens = line.split(/(@derive\(System\)|\b(?:pub|fn|mut|Query|Mut|Transform|LinearVelocity|dt|f32|fly)\b|(?:1|20)\.0|=>|\+=)/)
         for(const part of tokens){
             let color="#ebf2ff"
@@ -134,10 +135,10 @@ module.exports = ({bench, build}) => {
             if (/^(Mut|Query|Transform|LinearVelocity|f32)$/.test(part)) color="#7fdfeb"
             if (/^(fly|dt)$/.test(part)) color=mint
             if (/^(?:1|20)\.0$/.test(part)) {
-                rect(x-3,y-24,part.length*14+8,32,"#fedf83",6)
+                rect(x-3,y-size,part.length*size*.605+8,size*1.33,"#fedf83",6)
                 color=ink
             }
-            x+=label(part,x,y,23,color,500,"monospace")
+            x+=label(part,x,y,size,color,500,"monospace")
         }
     }
     function editor(t,demo) {
@@ -160,24 +161,43 @@ module.exports = ({bench, build}) => {
         rect(77,588,234,57,ready?"#233e3e":mint,12)
         label(ready?"✓  Running":"Compile & run",194,625,25,ready?mint:ink,700,"Arial","center")
         label(ready?"20× flight speed":"cc.compile(source)",338,625,25,"#e0e5f3")
-        if(t>1.88 && t<3.84){
-            const p=ease((t-2.77)/.7)
+        rect(912,487,321,181,"#0b1022f3",24)
+        label("ES MODULE VIA CDN",934,531,23,mint,700,"monospace")
+        label(ready?"Recompiled":"Compile Blood",934,581,36)
+        label("in the browser",934,624,35)
+        // Magnify the actual edited line, keeping both the pointer and the
+        // highlight anchored to the multiplier as its length changes.
+        const row=src.findIndex(line=>line.includes("p.translation.x"))
+        const line=src[row].trim()
+        const zoom=ease((t-1.14)/.38)*ease((4.49-t)/.28)
+        const mix=(a,b)=>a+(b-a)*zoom
+        const size=mix(23,49)
+        const left=mix(129+(src[row].length-line.length)*23*.602,111)
+        const baseline=mix(216+row*32,426)
+        if(zoom>0) {
             g.save()
-            g.translate(646-410*p,411+198*p)
-            g.fillStyle="#fff";g.strokeStyle="#151a2c";g.lineWidth=2
+            g.globalAlpha*=zoom
+            rect(mix(80,54),mix(366,278),mix(740,1172),mix(70,200),"#263450",22)
+            rect(mix(81,56),mix(367,280),mix(738,1168),mix(68,196),"#10192b",20)
+            label("FLIGHT SPEED",111,340,28,mint,700,"monospace")
+            label(changed?"1.0 → 20.0":"fly.blood",1162,340,30,changed?"#fedf83":soft,700,"monospace","right")
+            code(line,left,baseline,size)
+            g.restore()
+        }
+        if(t>1.55 && t<3.94){
+            const p=ease((t-2.86)/.6)
+            const x=left+(line.lastIndexOf(" ")+2.34)*size*.602
+            g.save()
+            g.translate(x+(222-x)*p+98*(1-ease((t-1.55)/.6)),baseline+8+(611-baseline)*p)
+            g.fillStyle="#fff";g.strokeStyle="#151a2c";g.lineWidth=2.5
             const cursor=new Path2D("M0 0L27 22L16 23L22 36L16 39L10 26L0 33Z")
             g.fill(cursor);g.stroke(cursor);g.restore()
         }
-        rect(912,487,321,181,"#0b1022f3",24)
-        label("ES MODULE VIA CDN",940,531,20,mint,700,"monospace")
-        label(ready?"Recompiled":"Compile Blood",940,581,36)
-        label("in the browser",940,624,35)
     }
     function metrics(t) {
         rect(54,44,1172,632,"#0d1224f7",28)
-        label("CHROMIUM 156    /    100,000 BIRDS    /    ORIGINAL SPEED",105,100,23,mint,700,"monospace")
-        label("Time per movement step",102,166,56)
-        label("LOWER IS BETTER",1174,163,21,soft,700,"monospace","right")
+        label("CHROMIUM 156   /   RELEASE WASM + WARM JS   /   MEDIAN STEP",105,103,26,mint,700,"monospace")
+        label("100K position updates · 1× · no rendering",102,173,51)
         const rows = [
             ["Blood","WASM · fixed group",bench.blood,mint],
             ["Bevy ECS","WASM · system",bench.bevy,"#a698ff"],
@@ -193,19 +213,20 @@ module.exports = ({bench, build}) => {
             label(ms.toFixed(3)+" ms",1170,y+35,36,color,700,"Arial","right")
         }
         rect(105,570,1068,1,"#36415a")
-        label("5 fresh browser runs  •  20 timed batches each  •  median step  •  no rendering",108,609,23,soft,500)
-        label("All 300,000 coordinates matched.",108,646,25,mint,700)
+        label("5 runs × 20 batches   •   Lower is better",108,612,28,soft,600)
+        if (!bench.runs.every(r=>r.framePixels===1280*720)) throw new Error("Missing render comparison")
+        label("All 300,000 coordinates and all four final frames matched.",108,651,29,mint,700)
     }
     function native(t){
         rect(60,64,1160,592,"#0d1224f7",28)
-        label("NATIVE   /   LINUX x64   /   4 vCPU",108,123,23,mint,700,"monospace")
-        label("Building the same ECS task",105,192,57)
-        label("Hemoglobin",845,260,29,mint,700,"Arial","right")
-        label("Bevy ECS",1155,260,29,white,700,"Arial","right")
+        label("DEV   /   LINUX x64   /   4 vCPU   /   100K ENTITIES   /   NO RENDERING",108,121,23,mint,700,"monospace")
+        label("Native builds · ECS movement benchmark",105,191,51)
+        label("Hemoglobin",845,260,33,mint,700,"Arial","right")
+        label("Bevy ECS",1155,260,33,white,700,"Arial","right")
         const a=build.hemoglobin,b=build.bevy
         const lines=[
-            ["Clean dev build",a.samples[0].seconds,b.samples[0].seconds," s",2],
-            ["Build cache",a.samples[0].cache_bytes/1048576,b.samples[0].cache_bytes/1048576," MiB",1],
+            ["Clean dev build",a.clean_median,b.clean_median," s",2],
+            ["Build cache",a.cache_median/1048576,b.cache_median/1048576," MiB",1],
             ["One-line rebuild",a.edit_median,b.edit_median," s",2]]
         lines.forEach(([title,hb,bevy,suffix,prec],i)=>{
             const y=282+87*i
@@ -217,14 +238,30 @@ module.exports = ({bench, build}) => {
             label(bevy.toFixed(prec)+suffix,1155,y+58,42,white,700,"Arial","right")
             g.restore()
         })
-        label("Blood 0.0.28   •   bevy_ecs 0.20.1   •   offline movement benchmark",108,588,23,soft,500)
-        label("One clean run. Cache excludes final executables. Five edits.",108,621,23,soft,500)
+        label("Dev defaults · 3 clean builds, 15 edits · Executables excluded from cache",108,582,25,soft,500)
+        const control=build.bevy_no_debug.cache_median/1048576
+        label("Bevy ECS with debug info off   ·   "+control.toFixed(1)+" MiB cache (1 run)",108,624,29,"#ffca77")
     }
-    function tag(text,sub,wid,y,t,duration,x=(1280-wid)/2) {
+    function tag(text,sub,wid,y,t,duration,x=(1280-wid)/2,subSize=22) {
         float(t,duration,()=>{
             rect(x,y,wid,91,"#0b1022ef",18)
             label(text,x+wid/2,y+37,28,white,700,"Arial","center")
-            label(sub,x+wid/2,y+70,22,mint,600,"Arial","center")
+            label(sub,x+wid/2,y+70,subSize,mint,600,"Arial","center")
+        })
+    }
+    function modReceipt(air,t) {
+        const receipt=air.lastLoad
+        if (!receipt) return
+        float(t,4.45,()=>{
+            rect(110,374,593,255,"#0a1225fa",17)
+            rect(134,397,10,29,mint,4)
+            label("RAPID PATCH",162,422,28,white,700,"monospace")
+            label("HTTP "+receipt.status,669,422,28,mint,700,"monospace","right")
+            label("GET "+receipt.file,136,479,33,"#97dffd",700,"monospace")
+            rect(136,505,540,1,"#42516a")
+            label("Blood → WASM",136,559,43)
+            label(receipt.wasmBytes+" B",670,558,34,mint,700,"monospace","right")
+            label("Compiled in this browser",136,600,30,mint,600)
         })
     }
     let name, demo, accelerated=false
@@ -252,16 +289,19 @@ module.exports = ({bench, build}) => {
         else if(t>=26.5 && t<33) float(t-26.5,6.5,()=>native(t-26.5))
         else if(name==="city") {
             tag("10,000 simulated residents","8,280 pedestrians  +  1,720 drivers",502,67,local-.1,3.35)
-            tag("Traffic cleared.","Road also cleared.",306,67,local-5.83,2.2,44)
+            tag("Traffic cleared.","Road also cleared.",350,67,local-5.83,2.2,44,30)
         } else if(name==="colony") {
+            modReceipt(demo.air,local-8.7)
             tag("“Just open a window.”","686 air cells  /  8 crew",378,306,local-.25,3.2,189)
         } else if (t>=56) {
             rect(0,280,1280,440,grad)
             float(local,6,()=>{
-                icon(81,425,90)
-                label("Hemoglobin Engine",182,502,90)
-                label("Load via CDN. Compile Blood in your browser.",83,575,42,mint)
-                label("github.com/rewin123/hemoglobin-engine",84,644,29,white,500,"monospace")
+                icon(76,382,80)
+                label("Hemoglobin Engine",172,449,84)
+                label("Load via CDN. Compile Blood in your browser.",76,514,44)
+                rect(76,562,412,86,mint,18)
+                label("Try the live demo ↓",282,619,40,ink,700,"Arial","center")
+                if (demoHost) label(demoHost,515,618,31,white,600)
             })
         }
         for (const cut of [20.5,33,41,56]) {

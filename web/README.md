@@ -14,6 +14,11 @@
 URL своих файлов. Сервер должен разрешать CORS для домена игры и отдавать
 модули JS и MJS как `text/javascript`, WASM как `application/wasm`.
 Модули WASM загружаются относительно импортирующего модуля.
+Для отдельной статической публикации после `npm run build` выполните
+`node tools/showcase.mjs /путь/к/пустому/каталогу` из web. Скопируйте
+содержимое каталога на хостинг. Все ссылки работают и из подкаталога.
+[Открыть опубликованное демо](https://hemoglobin-engine.aloftlens128.chatgpt.site/).
+
 Сцене Cloud Quarry нужен WebGL 2. В Murmuration выберите Edit Blood,
 20× flight и Compile & run для ускорения стаи. В Metro Tide кнопка Meteor
 запускает метеор. На станции Low Orbit выберите Breach, Seal airlock,

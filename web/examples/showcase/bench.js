@@ -111,7 +111,8 @@ export async function benchmark() {
     const group = await flock()
     try {
         const wasm = group.data("Transform")
-        const p = wasm.slice()
+        const initial = wasm.slice()
+        const p = initial.slice()
         const v = group.data("LinearVelocity")
         const bit = await bitWorld(p, v)
         const bevy = await bevyWorld(p, v)
@@ -149,7 +150,11 @@ export async function benchmark() {
             const times = samples[name].slice().sort((a,b) => a-b)
             median[name] = (times[9]+times[10])/2
         }
-        return { ...median, samples, count: group.count, batch, warmup, browser: navigator.userAgent }
+        const { compareFrames } = await import("./birds.js")
+        const framePixels = compareFrames(initial, v, {
+            js: p, blood: wasm, bitecs: bit.positions(), bevy: bevy.positions(),
+        }, (warmup + batch * 20) * dt)
+        return { ...median, samples, framePixels, count: group.count, batch, warmup, browser: navigator.userAgent }
     } finally {
         group.dispose()
     }

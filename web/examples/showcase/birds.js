@@ -141,11 +141,9 @@ function swift(c, x, y, span, phase, bank) {
     c.restore()
 }
 
-export async function createScene(canvas, { capture = false } = {}) {
-    const sim = await flock()
-    const pos = sim.data("Transform")
-    const v = sim.data("LinearVelocity")
-    const c = canvas.getContext("2d")
+// The live scene and all four benchmark snapshots use exactly the same painter.
+function painter(c, initial) {
+    const count = initial.length / 10
     const bg = landscape()
     const pixels = bg.getContext("2d").getImageData(0, 0, 1280, 720)
     const sky = pixels.data.slice()
@@ -153,7 +151,104 @@ export async function createScene(canvas, { capture = false } = {}) {
     // Keep the closest swallows in separated flight lanes. The x offset is
     // fixed at spawn, so the actual rate of travel comes from the WASM system.
     const lanes = [[-75,333,116],[860,315,104],[112,168,136],[559,310,159],[265,231,224]]
-    const offsets=lanes.map(([x],i)=> x-pos[(sim.count-lanes.length+i)*10])
+    const offsets=lanes.map(([x],i)=> x-initial[(count-lanes.length+i)*10])
+    return function drawFrame(pos, v, t, speed, rise) {
+        const data = pixels.data
+        data.set(sky)
+        // Map the flight coordinates onto several undulating ribbons in perspective.
+        for (let i = 0; i < tracks.length; i++) {
+            const layer = floor(i / 1600)
+            const x = i % 1600
+            tracks[i] = 239 + rise + 48 * layer + 61 * sin(x * .005 + t * .54 + layer * .6)
+                + 48 * cos(x * .009 - t * .32 + layer * .95) + 22 * cos(t * 1.13 + x * .017)
+        }
+
+        for (let i = 0; i < count-650; i++) {
+            const a = i * 10
+            const u = ((pos[a] % 1600) + 1600) % 1600
+            const layer = i % 3
+            const x = u - 160
+            if (x < -70 || x > 1350) continue
+            const f = pos[a + 2]
+            const spread = 30 + 23 * sin(u * .008 + t + layer)
+            const track = tracks[layer * 1600 + floor(u)]
+            const depth = i / count
+            const y = track + sin(f) * spread * .76 + sin(pos[a + 1]) * (spread * 1.33 + 11)
+            if (x >= 0 && x < 1279 && y >= 0 && y < 719) {
+                const index = (floor(y) * 1280 + floor(x)) * 4
+                const alpha = .14 + depth * .37
+                for (let k = 0; k < (depth < .96 ? 4 : 8); k += 4) {
+                    data[index + k] += (30 - data[index + k]) * alpha
+                    data[index + k + 1] += (21 - data[index + k + 1]) * alpha
+                    data[index + k + 2] += (48 - data[index + k + 2]) * alpha
+                }
+            }
+        }
+        c.putImageData(pixels, 0, 0)
+        c.fillStyle = "#fffac4"
+        for (let i = 0; i < 155; i++) {
+            const k = (i * 753) % 197
+            const x = 878 + sin(502 * i) * (k * .39 + 33)
+            c.fillRect(x, 509 + k, 16 * (.5 + .5 * sin(t * 4 + i)), 1.5)
+        }
+        // Perspective layers. Leave time and the landscape running normally
+        // when the user accelerates the system. Only flight changes speed.
+        c.fillStyle="#262039"
+        for(let i=count-650;i<count;i++) {
+            const a=10*i, k=i-count+lanes.length
+            const phase=pos[a+2], phi=phase*7+t*(9+i%5)
+            const u=pos[a]+(k<0 ? 0 : 160+offsets[k])
+            const x=((u%1600)+1600)%1600-160
+            const relative=(i-count+650)/645
+            const size=k<0?3.8+65*relative**13:lanes[k][2]
+            if(x < -size || x>1280+size) continue
+            const y=(k<0 ? 275+sin(pos[a+1])*189+sin(phase)*93+cos(x*.004+phase)*46
+                : lanes[k][1]+32*sin(phase)+16*sin(x*.004+phase))+rise
+            const pitch=.12*cos(phase+t*.8)+.05*sin(phi)
+            const bank=.17*sin(.9*t+phase)
+            if(size<27) {
+                swift(c,x,y,size,phi,pitch)
+                continue
+            }
+            const draw = (xPos,alpha)=>{
+                c.globalAlpha=alpha
+                swallow(c,xPos,y,size,phi,bank,pitch)
+            }
+            if(abs(speed)>4) {
+                const blur=Math.min(84,abs(speed*v[3*i])/24)*Math.sign(speed)
+                draw(x-blur*.61,.09)
+                draw(x-blur*.32,.2)
+            }
+            draw(x,1)
+        }
+    }
+}
+
+// The readback is deliberately outside the timed simulation loop.
+export function compareFrames(initial, velocity, positions, time) {
+    const canvas = document.createElement("canvas")
+    canvas.width = 1280
+    canvas.height = 720
+    const c = canvas.getContext("2d", { willReadFrequently: true })
+    const render = painter(c, initial)
+    let reference
+    for (const [name, pos] of Object.entries(positions)) {
+        render(pos, velocity, time, 1, 0)
+        const data = c.getImageData(0, 0, canvas.width, canvas.height).data
+        if (!reference) reference = data
+        else if (data.some((value, i) => reference[i] !== value)) {
+            throw new Error(name + " rendered a different frame")
+        }
+    }
+    return canvas.width * canvas.height
+}
+
+export async function createScene(canvas, { capture = false } = {}) {
+    const sim = await flock()
+    const pos = sim.data("Transform")
+    const v = sim.data("LinearVelocity")
+    const c = canvas.getContext("2d")
+    const paint = painter(c, pos)
     let last = 0, target = 0, rise = 0, ms = 0
     const steer = event => {
         const rect = canvas.getBoundingClientRect()
@@ -179,76 +274,9 @@ export async function createScene(canvas, { capture = false } = {}) {
             const before = performance.now()
             sim.step(dt)
             ms = .92 * ms + .08 * (performance.now() - before)
-            const data = pixels.data
-            data.set(sky)
             rise += (target - rise) * Math.min(1, dt * 5)
-            // Map the flight coordinates onto several undulating ribbons in perspective.
             const speed = dt > 0 ? (pos[0]-oldX)/(dt*v[0]) : 1
-            for (let i = 0; i < tracks.length; i++) {
-                const layer = floor(i / 1600)
-                const x = i % 1600
-                tracks[i] = 239 + rise + 48 * layer + 61 * sin(x * .005 + t * .54 + layer * .6)
-                    + 48 * cos(x * .009 - t * .32 + layer * .95) + 22 * cos(t * 1.13 + x * .017)
-            }
-
-            for (let i = 0; i < sim.count-650; i++) {
-                const a = i * 10
-                const u = ((pos[a] % 1600) + 1600) % 1600
-                const layer = i % 3
-                const x = u - 160
-                if (x < -70 || x > 1350) continue
-                const f = pos[a + 2]
-                const spread = 30 + 23 * sin(u * .008 + t + layer)
-                const track = tracks[layer * 1600 + floor(u)]
-                const depth = i / sim.count
-                const y = track + sin(f) * spread * .76 + sin(pos[a + 1]) * (spread * 1.33 + 11)
-                if (x >= 0 && x < 1279 && y >= 0 && y < 719) {
-                    const index = (floor(y) * 1280 + floor(x)) * 4
-                    const alpha = .14 + depth * .37
-                    for (let k = 0; k < (depth < .96 ? 4 : 8); k += 4) {
-                        data[index + k] += (30 - data[index + k]) * alpha
-                        data[index + k + 1] += (21 - data[index + k + 1]) * alpha
-                        data[index + k + 2] += (48 - data[index + k + 2]) * alpha
-                    }
-                }
-            }
-            c.putImageData(pixels, 0, 0)
-            c.fillStyle = "#fffac4"
-            for (let i = 0; i < 155; i++) {
-                const k = (i * 753) % 197
-                const x = 878 + sin(502 * i) * (k * .39 + 33)
-                c.fillRect(x, 509 + k, 16 * (.5 + .5 * sin(t * 4 + i)), 1.5)
-            }
-            // Perspective layers. Leave time and the landscape running normally
-            // when the user accelerates the system. Only flight changes speed.
-            c.fillStyle="#262039"
-            for(let i=sim.count-650;i<sim.count;i++) {
-                const a=10*i, k=i-sim.count+lanes.length
-                const phase=pos[a+2], phi=phase*7+t*(9+i%5)
-                const u=pos[a]+(k<0 ? 0 : 160+offsets[k])
-                const x=((u%1600)+1600)%1600-160
-                const relative=(i-sim.count+650)/645
-                const size=k<0?3.8+65*relative**13:lanes[k][2]
-                if(x < -size || x>1280+size) continue
-                const y=(k<0 ? 275+sin(pos[a+1])*189+sin(phase)*93+cos(x*.004+phase)*46
-                    : lanes[k][1]+32*sin(phase)+16*sin(x*.004+phase))+rise
-                const pitch=.12*cos(phase+t*.8)+.05*sin(phi)
-                const bank=.17*sin(.9*t+phase)
-                if(size<27) {
-                    swift(c,x,y,size,phi,pitch)
-                    continue
-                }
-                const draw = (xPos,alpha)=>{
-                    c.globalAlpha=alpha
-                    swallow(c,xPos,y,size,phi,bank,pitch)
-                }
-                if(abs(speed)>4) {
-                    const blur=Math.min(84,abs(speed*v[3*i])/24)*Math.sign(speed)
-                    draw(x-blur*.61,.09)
-                    draw(x-blur*.32,.2)
-                }
-                draw(x,1)
-            }
+            paint(pos, v, t, speed, rise)
             if (!capture) {
                 c.font = "bold 34px Arial"
                 c.fillStyle = "#fff"

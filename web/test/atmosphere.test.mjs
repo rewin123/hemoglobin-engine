@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
-import { atmosphere, breach, doors, gate, width } from "../examples/showcase/atmosphere.js"
+import { atmosphere, breach, doors, gate, mods, width } from "../examples/showcase/atmosphere.js"
 
 function local(t) {
     return t.mock.method(globalThis, "fetch", async url => new Response(await readFile(url)))
@@ -60,4 +60,30 @@ test("crew consumes oxygen, emergency code seals the hull in place, invalid mods
     step(a,360)
     assert.equal(a.leaking,false)
     assert.ok(a.pressure[breach]>100)
+})
+
+test("only a successfully installed HTTP mod updates the download and compilation receipt", async t => {
+    const stub = local(t)
+    const a = await atmosphere()
+    t.after(() => a.dispose())
+    const original = mods[1].url
+    t.after(() => { mods[1].url = original })
+    await a.load(1)
+    assert.equal(a.lastLoad, undefined)
+    mods[1].url = new URL("https://demo.example/mods/rapid-patch.blood.txt")
+    const body = await readFile(original)
+    stub.mock.mockImplementation(async () => new Response(body))
+    await a.load(1)
+    const receipt = a.lastLoad
+    assert.equal(receipt.status, 200)
+    assert.equal(receipt.file, "rapid-patch.blood.txt")
+    assert.ok(receipt.wasmBytes > 8)
+    stub.mock.mockImplementation(async () => new Response("", { status: 404 }))
+    await assert.rejects(a.load(1), /download failed/)
+    assert.equal(a.lastLoad, receipt)
+    stub.mock.mockImplementation(async () => new Response("bad syntax"))
+    await assert.rejects(a.load(1), SyntaxError)
+    assert.equal(a.lastLoad, receipt)
+    await a.load(0)
+    assert.equal(a.lastLoad, undefined)
 })

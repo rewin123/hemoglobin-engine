@@ -9,13 +9,28 @@ const build = require("../../../benchmarks/showcase/build.json")
 
 const web = path.resolve(__dirname,"../..")
 const mime = { ".js":"text/javascript", ".mjs":"text/javascript", ".wasm":"application/wasm", ".txt":"text/plain" }
-const frames = [48,131,183,227,246,300,390,520,592,707,824,900,915,936,957,1058,1150,1173,1248,1302,1392]
+const frames = [0,48,131,183,217,230,246,300,390,520,592,707,824,900,915,936,957,1058,1150,1173,1207,1248,1302,1392]
 
 async function capture() {
     const preview = process.argv.includes("--preview")
     const directory = fs.mkdtempSync(path.resolve(preview?"preview-":"frames-"))
     console.log("Writing to",directory)
     const server = http.createServer((req,res) => {
+        // During a hosted take relay the live mod only, on demand, without
+        // rewriting source or including its network time in the simulation.
+        if (process.env.DEMO_HOST && req.url === "/examples/showcase/rapid-patch.blood.txt") {
+            const src = new URL(req.url, "https://"+process.env.DEMO_HOST)
+            require("node:child_process").execFile("curl", [
+                "--silent","--show-error","--fail","--max-time","20","--retry","2",
+                "--write-out","%{http_code}",src.href
+            ], {encoding:"buffer"}, (error, data) => {
+                const status = error ? 502 : Number(data.subarray(-3).toString())
+                console.log("GET", src.href, status)
+                res.writeHead(status,{"Content-Type":"text/plain","Access-Control-Allow-Origin":"*"})
+                res.end(error ? "" : data.subarray(0,-3))
+            })
+            return
+        }
         if (req.url==="/") {
             res.writeHead(200,{"Content-Type":"text/html"})
             res.end('<script type="importmap">{"imports":{"hemoglobin-engine":"/dist/index.js"}}</script>'+
@@ -35,7 +50,7 @@ async function capture() {
         const page = await browser.newPage()
         await page.goto("http://127.0.0.1:"+server.address().port)
         await page.evaluate(()=>{window.scene = name => import("/examples/showcase/"+name+".js")})
-        await page.evaluate(graphics, { bench, build })
+        await page.evaluate(graphics, { bench, build, demoHost:process.env.DEMO_HOST })
         for (const i of preview ? frames : Array.from({length:1440},(_,i)=>i)) {
             const data = await page.evaluate(([index,preview])=>window.frame(index,preview),[i,preview])
             const file = path.join(directory,String(i).padStart(4,"0")+".jpg")
