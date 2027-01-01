@@ -1,3 +1,4 @@
+import type { Query } from "./system.js"
 import { layout, type ComponentType } from "./component.js"
 
 interface Engine {
@@ -12,6 +13,9 @@ interface Engine {
     hb_despawn(world: bigint, slot: number): number
     hb_remove(world: bigint, slot: number, id: number): number
     hb_query(world: bigint, ids: number, n: number, required: number, out: number, capacity: number): number
+    hb_revision(world: bigint): bigint
+    hb_query_since(world: bigint, ids: number, n: number, required: number, filters: number, filterWords: number,
+        since: bigint, out: number, capacity: number): number
     hb_read(world: bigint, id: number, slots: number, n: number, out: number, words: number): number
     hb_write(world: bigint, id: number, slots: number, n: number, values: number, words: number): number
 }
@@ -79,12 +83,21 @@ export class Storage {
         return !!this.#wasm.hb_remove(this.#handle, slot, this.#id(type))
     }
 
-    select(required: readonly ComponentType[], excluded: readonly ComponentType[], capacity: number) {
+    revision() { return this.#wasm.hb_revision(this.#handle) }
+
+    select({ required, excluded, changes }: Query, capacity: number, since: bigint) {
         const ids = [...required, ...excluded].map(c => this.#id(c))
-        const ptr = this.#reserve(ids.length + capacity)
-        new Uint32Array(this.#wasm.memory.buffer, ptr, ids.length).set(ids)
-        const out = ptr + ids.length * 4
-        const n = this.#wasm.hb_query(this.#handle, ptr, ids.length, required.length, out, capacity) >>> 0
+        const kinds = { added: 0, changed: 1, removed: 2 }
+        const filters = changes.flatMap(({ type, kind }) => [this.#id(type), kinds[kind]])
+        const ptr = this.#reserve(ids.length + filters.length + capacity)
+        const words = new Uint32Array(this.#wasm.memory.buffer, ptr, ids.length + filters.length)
+        words.set(ids)
+        words.set(filters, ids.length)
+        const out = ptr + words.byteLength
+        const n = (filters.length
+            ? this.#wasm.hb_query_since(this.#handle, ptr, ids.length, required.length,
+                ptr + ids.length * 4, filters.length, since, out, capacity)
+            : this.#wasm.hb_query(this.#handle, ptr, ids.length, required.length, out, capacity)) >>> 0
         if (n > capacity) throw new Error("Invalid query batch")
         return new Uint32Array(this.#wasm.memory.buffer, out, n).slice()
     }

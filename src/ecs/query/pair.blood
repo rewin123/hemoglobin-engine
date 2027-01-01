@@ -54,7 +54,7 @@ impl<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>
 
 // Resolve the filter before opening the data pools, including With<A> on a query for A.
 priv fn visit_pair<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>(
-    w: World, f: (mut A, mut B) -> ()
+    w: World, write_a: bool, write_b: bool, f: (mut A, mut B) -> ()
 ) {
     if std.mem.same_type<A, B>() { return }
     let filter = prepare<F>(w)
@@ -66,7 +66,7 @@ priv fn visit_pair<A: Component + std.Storable, B: Component + std.Storable, F: 
                 .Claimed(right) => {
                     let (other, b) = std.hot.box_open(move right)
                     defer std.hot.box_restore(move other, move b)
-                    join(mut a, mut b, w, filter, f)
+                    join(mut a, mut b, w, filter, write_a, write_b, f)
                 },
                 .Busy => {}, .Invalid => {},
             }
@@ -97,8 +97,10 @@ priv fn align_pair<A: Component + std.Storable, B: Component + std.Storable>(
 }
 
 priv fn join<A: Component + std.Storable, B: Component + std.Storable, F: QueryRequst>(
-    mut a: Pool<A>, mut b: Pool<B>, w: World, filter: F, f: (mut A, mut B) -> ()
+    mut a: Pool<A>, mut b: Pool<B>, w: World, filter: F,
+    write_a: bool, write_b: bool, f: (mut A, mut B) -> ()
 ) {
+    let touched: Vec<u64> = []
     // Workers must not rearrange a pool paired with another worker's snapshot.
     if !w.worker && (a.partner == 0 || a.partner == b.id) && (b.partner == 0 || b.partner == a.id) {
         if a.dirty || b.dirty {
@@ -107,9 +109,14 @@ priv fn join<A: Component + std.Storable, B: Component + std.Storable, F: QueryR
         }
         if std.mem.same_type<F, All>() {
             dense_pair(mut a.values.slice_mut(0, a.paired), mut b.values.slice_mut(0, b.paired), f)
-        } else {
-            for i in 0..a.paired {
-                if filter.matches(w, a.slots[i]) { f(mut a.values[i], mut b.values[i]) }
+            if write_a { written(w, a.id, a.slots[0..a.paired]) }
+            if write_b { written(w, b.id, b.slots[0..a.paired]) }
+            return
+        }
+        for i in 0..a.paired {
+            if filter.matches(w, a.slots[i]) {
+                f(mut a.values[i], mut b.values[i])
+                if write_a || write_b { touched.push(a.slots[i]) }
             }
         }
     } else if a.values.len() <= b.values.len() {
@@ -118,6 +125,7 @@ priv fn join<A: Component + std.Storable, B: Component + std.Storable, F: QueryR
             let other = row(b, a.slots[i])
             if other != 0 && filter.matches(w, a.slots[i]) {
                 f(mut a.values[i], mut b.values[other - 1])
+                if write_a || write_b { touched.push(a.slots[i]) }
             }
         }
     } else {
@@ -125,9 +133,12 @@ priv fn join<A: Component + std.Storable, B: Component + std.Storable, F: QueryR
             let other = row(a, b.slots[i])
             if other != 0 && filter.matches(w, b.slots[i]) {
                 f(mut a.values[other - 1], mut b.values[i])
+                if write_a || write_b { touched.push(b.slots[i]) }
             }
         }
     }
+    if write_a { written(w, a.id, touched[0..touched.len()]) }
+    if write_b { written(w, b.id, touched[0..touched.len()]) }
 }
 
 @inline(always)

@@ -23,3 +23,10 @@ export const broken = system(query(mut(Left)), rows => {
     for (const [l] of rows) l.value = 99
     throw new Error("Worker interrupted")
 }).inWorker(import.meta.url, "broken")
+
+export const changedWorker = system(query(mut(Left)).changed(Shared), rows => {
+    for (const [l] of rows) {
+        l.value++
+        l.thread = threadId
+    }
+}).inWorker(import.meta.url, "changedWorker")

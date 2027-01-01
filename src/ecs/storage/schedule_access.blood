@@ -1,7 +1,7 @@
 namespace hb
 
 @derive(Copy)
-priv enum Mode { Read, Write, Filter, Entities, Exclusive }
+priv enum Mode { Read, Write, Filter, Watch, Entities, Exclusive }
 
 /// Type-erased operations are only ever constructed and invoked on the same thread.
 pub struct Access {
@@ -35,6 +35,13 @@ pub fn filter_pool<T: Component + std.Storable>() -> Access {
     a
 }
 
+// A change observer synchronizes with writers but never borrows the data pool.
+pub fn watch_pool<T: Component + std.Storable>() -> Access {
+    let a = filter_pool<T>()
+    a.mode = .Watch
+    a
+}
+
 pub fn write_pool<T: Component + std.Storable + std.Portable>() -> Access {
     let a = filter_pool<T>()
     a.mode = .Write
@@ -63,6 +70,10 @@ priv fn bind_pools<L: Dispatch>(tasks: L, w: World, mut nodes: Vec<Node>) -> Vec
             if a.mode is .Exclusive { nodes[i].exclusive = true }
             if a.mode is .Entities { nodes[i].entities = true }
             if id == 0 { continue }
+            if a.mode is .Watch {
+                let _ = nodes[i].watches.set(id)
+                continue
+            }
             if a.mode is .Filter {
                 let _ = nodes[i].filters.set(id)
                 continue
@@ -75,7 +86,9 @@ priv fn bind_pools<L: Dispatch>(tasks: L, w: World, mut nodes: Vec<Node>) -> Vec
         nodes[i].reads.difference_with(writes)
         for j in 0..i {
             if !writes.is_disjoint(nodes[j].writes) || !writes.is_disjoint(nodes[j].reads)
-                || !nodes[i].reads.is_disjoint(nodes[j].writes) {
+                || !nodes[i].reads.is_disjoint(nodes[j].writes)
+                || !writes.is_disjoint(nodes[j].watches)
+                || !nodes[i].watches.is_disjoint(nodes[j].writes) {
                 let _ = nodes[i].conflicts.set(j)
                 let _ = nodes[j].conflicts.set(i)
             }
@@ -121,8 +134,8 @@ priv fn restore_pools(w: World, transfers: Vec<Access>, pools: WorkerPools) {
     }
 }
 
-priv fn worker_world(pools: WorkerPools) -> World {
-    let w = World { worker: true, entities: Entities { generations: pools.generations.clone() } }
+priv fn worker_world(pools: WorkerPools, log: std.sync.Shared<std.sync.Mutex<ChangeLog>>) -> World {
+    let w = World { log: log.share(), worker: true, entities: Entities { generations: pools.generations.clone() } }
     for members in pools.members {
         w.entries.push(Entry { members: members.clone(), handle: 0, erase: { _, _ => }, destroy: { _ => } })
     }
@@ -150,7 +163,7 @@ priv fn run_job<L: Dispatch>(tasks: L, i: u64, node: Node, pools: WorkerPools,
                 w.entries[id - 1].destroy = a.destroy
             } else { w.entries[id - 1].handle = h }
         } else {
-            // With/Without need a type marker and the membership bits only.
+            // Filters need a type marker, never the component values.
             w.entries[id - 1].handle = (a.snapshot)(0)
             w.entries[id - 1].destroy = a.destroy
         }

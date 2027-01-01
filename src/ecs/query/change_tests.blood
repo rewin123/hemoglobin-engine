@@ -1,0 +1,189 @@
+namespace hb
+
+@derive(System)
+priv fn observe_health(
+    added: SystemQuery<Entity, Added<Health>>,
+    changed: SystemQuery<Health, Changed<Health>>,
+    removed: SystemQuery<Entity, Removed<Health>>
+) -> (u64, i64, u64) {
+    let new_count: u64 = 0
+    let total: i64 = 0
+    let gone: u64 = 0
+    added.each { _ => new_count += 1 }
+    changed.each { h => total += h.hp }
+    removed.each { _ => gone += 1 }
+    (new_count, total, gone)
+}
+
+test "change filters follow each named observer" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn(Health { hp: 4 })
+    assert w.run_system(observe_health.system) == (1, 4, 0)
+    assert w.run_system(observe_health.system) == (0, 0, 0)
+    assert w.insert(e, Health { hp: 7 })
+    assert w.run_system(observe_health.system) == (0, 7, 0)
+    assert w.remove<Health>(e).is_some()
+    assert w.run_system(observe_health.system) == (0, 0, 1)
+    assert w.run_system(observe_health.system) == (0, 0, 0)
+}
+
+@derive(System)
+priv fn count_changes(q: SystemQuery<Entity, Changed<Health>>) -> u64 {
+    let count: u64 = 0
+    q.each { _ => count += 1 }
+    count
+}
+
+test "observers are independent across systems and worlds and direct queries can be reset" {
+    let w = World.new()
+    defer World.close(move w)
+    let other = World.new()
+    defer World.close(move other)
+    let e = w.spawn(Health { hp: 1 })
+    let _ = other.spawn(Health { hp: 2 })
+    assert w.run_system(observe_health.system) == (1, 1, 0)
+    assert w.run_system(count_changes.system) == 1
+    assert w.run_system(count_changes.system) == 0
+    assert other.run_system(count_changes.system) == 1
+    let query = Query<Entity, Added<Health>> {}
+    let ids: Vec<Entity> = []
+    query.each(w) { id => ids.push(id) }
+    query.each(w) { id => ids.push(id) }
+    assert ids.len() == 2 && ids[0] == e && ids[1] == e
+    w.clear_trackers()
+    query.each(w) { id => ids.push(id) }
+    assert ids.len() == 2
+    assert w.insert(e, Health { hp: 8 })
+    assert w.run_system(observe_health.system) == (0, 8, 0)
+    assert w.run_system(count_changes.system) == 1
+    w.clear_trackers()
+    assert w.run_system(observe_health.system) == (0, 0, 0)
+}
+
+test "change filters compose, retain only the current state and forget recycled slots" {
+    let w = World.new()
+    defer World.close(move w)
+    for _ in 0..65 { let _ = w.spawn_empty() }
+    let a = w.spawn((Health { hp: 1 }, Label { text: "keep me" }))
+    let b = w.spawn(Health { hp: 2 })
+    w.clear_trackers()
+    assert w.remove<Health>(a).is_some()
+    assert w.remove<Health>(b).is_some()
+    assert w.remove<Health>(a).is_none()
+    let ids: Vec<Entity> = []
+    Query<Entity, (Removed<Health>, With<Label>)> {}.each(w) { e => ids.push(e) }
+    assert ids.len() == 1 && ids[0] == a
+    assert w.despawn(b)
+    let next = w.spawn_empty()
+    assert next.slot == b.slot && next != b
+    assert !w.insert(b, Health { hp: 4 })
+    assert w.run_system(observe_health.system) == (0, 0, 1)
+    assert w.insert(a, Health { hp: 3 })
+    ids.clear()
+    Query<Entity, Or<Added<Health>, Removed<Health>>> {}.each(w) { e => ids.push(e) }
+    assert ids.len() == 1 && ids[0] == a
+    assert w.run_system(observe_health.system) == (1, 3, 0)
+    assert w.despawn(a)
+    let _ = w.spawn_empty()
+    assert w.run_system(count_changes.system) == 0
+}
+
+test "only visited mutable rows change in single, dense and sparse pair queries" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn((Health { hp: 1 }, Regen { amount: 3 }))
+    let b = w.spawn((Health { hp: 2 }, Regen { amount: 4 }, Label { text: "pause" }))
+    let _ = w.spawn(Health { hp: 99 })
+    w.clear_trackers()
+    Query<(Health, Regen)> {}.each(w) { h, r => let _ = h.hp + r.amount }
+    assert w.run_system(count_changes.system) == 0
+    Query<(Health, Mut<Regen>)> {}.each(mut w) { _, mut r => r.amount += 1 }
+    assert w.run_system(count_changes.system) == 0
+    let ids: Vec<Entity> = []
+    Query<Entity, Changed<Regen>> {}.each(w) { e => ids.push(e) }
+    assert ids.len() == 2 && ids.contains(a) && ids.contains(b)
+    w.clear_trackers()
+    Query<(Mut<Health>, Regen), Without<Label>> {}.each(mut w) { mut h, r => h.hp += r.amount }
+    assert w.run_system(observe_health.system) == (0, 5, 0)
+    ids.clear()
+    Query<Entity, Changed<Regen>> {}.each(w) { e => ids.push(e) }
+    assert ids.is_empty()
+    w.clear_trackers()
+    Query<(Mut<Health>, Mut<Label>)> {}.each(mut w) { mut h, mut label =>
+        h.hp += 1
+        label.text = "done"
+    }
+    Query<Entity, (Changed<Health>, Changed<Label>)> {}.each(w) { e => ids.push(e) }
+    assert ids.len() == 1 && ids[0] == b
+    assert w.run_system(observe_health.system) == (0, 3, 0)
+    Query<Mut<Health>, With<Label>> {}.each(mut w) { mut h => h.hp += 1 }
+    assert w.run_system(observe_health.system) == (0, 4, 0)
+}
+
+@derive(System)
+priv fn when_boost_added(q: SystemQuery<Mut<Health>, Added<Regen>>) {
+    q.each { mut h => h.hp += 1 }
+}
+
+@derive(System)
+priv fn count_health_updates(q: SystemQuery<Mut<Position>, Changed<Health>>) {
+    q.each { mut p => p.x += 1 }
+}
+
+@derive(System)
+priv fn when_boost_removed(q: SystemQuery<Mut<Velocity>, Removed<Regen>>) {
+    q.each { mut v => v.dx += 1 }
+}
+
+test "scheduled metadata observers see earlier writers without fetching the filtered component" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn((Health { hp: 1 }, Position { x: 0, y: 0 }, Velocity { dx: 0, dy: 0 }))
+    w.clear_trackers()
+    let edit = when_boost_added.scheduled()
+    let s = Schedule.new().add(count_health_updates.scheduled().after(edit))
+        .add(when_boost_removed.scheduled()).add(edit)
+    assert w.insert(e, Regen { amount: 2 })
+    let nodes = build_graph(s.systems)?
+    let _ = bind_pools(s.tasks, w, mut nodes)
+    assert nodes[0].reads.is_empty() && nodes[0].watches.get(pool_id<Health>(w))
+    assert nodes[0].conflicts.get(2) && !nodes[0].exclusive
+    assert nodes[1].reads.is_empty() && nodes[2].reads.is_empty()
+    provide { std.tasks.PoolTasks } {
+        s.run(mut w)?
+        s.run(mut w)?
+        assert w.remove<Regen>(e).is_some()
+        s.run(mut w)?
+        s.run(mut w)?
+    }
+    assert w.get<Health>(e) == .Some(Health { hp: 2 })
+    assert w.position(e) == .Some(Position { x: 1, y: 0 })
+    assert w.velocity(e) == .Some(Velocity { dx: 1, dy: 0 })
+}
+
+@derive(SystemParam, Copy)
+priv struct WatchHealth {
+    changes: SystemQuery<Health, Changed<Health>>
+    edits: SystemQuery<Mut<Health>>
+}
+
+@derive(System)
+priv fn edit_and_observe(params: WatchHealth) -> i64 {
+    params.edits.each { mut h => h.hp += 1 }
+    let sum: i64 = 0
+    params.changes.each { h => sum += h.hp }
+    sum
+}
+
+test "filter selection is stable for the run and its own writes do not retrigger a system" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn(Health { hp: 1 })
+    assert w.run_system(edit_and_observe.system) == 2
+    assert w.run_system(edit_and_observe.system) == 0
+    assert w.run_system(observe_health.system) == (1, 3, 0)
+    assert w.insert(e, Health { hp: 9 })
+    assert w.run_system(edit_and_observe.system) == 10
+    assert w.run_system(observe_health.system) == (0, 10, 0)
+}

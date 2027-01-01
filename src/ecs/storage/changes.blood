@@ -1,0 +1,152 @@
+namespace hb
+
+// The latest revision per slot is sufficient for every observer. Slot numbers
+// survive dense row swaps. Despawn clears even previously removed components.
+@derive(Copy)
+priv struct Revisions {
+    added: u64 = 0
+    changed: u64 = 0
+    removed: u64 = 0
+}
+
+@derive(Copy)
+priv enum Change { Added, Changed, Removed }
+
+priv struct History { slots: Vec<Revisions> = [] }
+
+priv fn record_insert(mut history: History, slot: u64, revision: u64, fresh: bool) {
+    if fresh {
+        if history.slots.len() <= slot {
+            let need = slot + 1
+            history.slots.reserve(need - history.slots.len())
+            while history.slots.len() < need { history.slots.push(Revisions {}) }
+        }
+        history.slots[slot] = Revisions { added: revision, changed: revision }
+    } else {
+        history.slots[slot].changed = revision
+    }
+}
+
+priv fn record_remove(mut history: History, slot: u64, revision: u64) {
+    history.slots[slot] = Revisions { removed: revision }
+}
+
+priv fn forget_slot(mut history: History, slot: u64) {
+    if slot < history.slots.len() { history.slots[slot] = Revisions {} }
+}
+
+priv fn matches_change(history: History, slot: u64, change: Change, since: u64) -> bool {
+    if slot >= history.slots.len() { return false }
+    let stamps = history.slots[slot]
+    match change {
+        .Added => stamps.added > since,
+        .Changed => stamps.changed > since,
+        .Removed => stamps.removed > since,
+    }
+}
+
+priv struct PendingWrites { id: u64, slots: std.BitSet = std.BitSet.new() }
+priv struct Observer {
+    name: str
+    seen: u64 = 0
+    pending: Vec<PendingWrites> = []
+}
+priv struct ChangeLog {
+    revision: u64 = 0
+    floor: u64 = 0
+    histories: Vec<History> = []
+    observers: Vec<Observer> = []
+}
+
+/// Advance the baseline for direct queries and all systems in this world.
+pub fn World.clear_trackers(mut w: World) {
+    std.sync.Shared.with_mutex(w.log) { mut log => log.floor = log.revision }
+}
+
+// A worker owns its World facade, but all workers share the world's revisions.
+// The mutex is released before entering any user callback.
+pub fn begin_observation(context: SystemContext, name: str) {
+    let index = std.sync.Shared.with_mutex(context.world.log) { mut log =>
+        for i in 0..log.observers.len() {
+            if log.observers[i].name == name { return i + 1 }
+        }
+        log.observers.push(Observer { name: name.clone() })
+        log.observers.len()
+    }
+    set_observer(context.world, index)
+}
+
+pub fn end_observation(context: SystemContext) {
+    let index = reset_observer(context.world)
+    if index == 0 { return }
+    std.sync.Shared.with_mutex(context.world.log) { mut log =>
+        // Preserve the filter selection throughout the invocation, even if an
+        // earlier query in the same system already edited matching values.
+        if !log.observers[index - 1].pending.is_empty() { log.revision += 1 }
+        let tick = log.revision
+        while log.observers[index - 1].pending.try_pop() is .Some(batch) {
+            batch.slots.for_each_set { slot => log.histories[batch.id - 1].slots[slot].changed = tick }
+        }
+        log.observers[index - 1].seen = tick
+    }
+}
+
+priv fn change_slots<T: Component + std.Storable>(w: World, change: Change) -> std.BitSet {
+    let id = pool_id<T>(w)
+    if id == 0 { return std.BitSet.new() }
+    let observer = w.observer.load(.Relaxed)
+    std.sync.Shared.with_mutex(w.log) { mut log =>
+        let since = log.floor
+        if observer != 0 && log.observers[observer - 1].seen > since {
+            since = log.observers[observer - 1].seen
+        }
+        let matches = std.BitSet.new()
+        let history = log.histories[id - 1]
+        for slot in 0..history.slots.len() {
+            if matches_change(history, slot, change, since) { let _ = matches.set(slot) }
+        }
+        matches
+    }
+}
+
+priv fn inserted(w: World, id: u64, slot: u64, fresh: bool) {
+    std.sync.Shared.with_mutex(w.log) { mut log =>
+        if log.histories.len() < id { log.histories.push(History {}) }
+        log.revision += 1
+        record_insert(mut log.histories[id - 1], slot, log.revision, fresh)
+    }
+}
+
+// Mut<T> grants a mutable borrow for every visited row. A batch publishes its
+// slots in one operation without comparing, copying or constraining T.
+priv fn written(w: World, id: u64, slots: [u64]) {
+    if slots.len() == 0 { return }
+    let observer = w.observer.load(.Relaxed)
+    std.sync.Shared.with_mutex(w.log) { mut log =>
+        if observer != 0 {
+            defer_writes(mut log.observers[observer - 1], id, slots)
+            return
+        }
+        log.revision += 1
+        let tick = log.revision
+        for slot in slots { log.histories[id - 1].slots[slot].changed = tick }
+    }
+}
+
+priv fn defer_writes(mut observer: Observer, id: u64, slots: [u64]) {
+    for batch in mut observer.pending {
+        if batch.id == id {
+            for slot in slots { let _ = batch.slots.set(slot) }
+            return
+        }
+    }
+    let batch = PendingWrites { id }
+    for slot in slots { let _ = batch.slots.set(slot) }
+    observer.pending.push(move batch)
+}
+
+priv fn set_observer(w: World, index: u64) {
+    w.observer.store(index, .Relaxed)
+}
+
+priv fn reset_observer(w: World) -> u64 { w.observer.swap(0, .Relaxed) }

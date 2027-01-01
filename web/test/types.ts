@@ -57,3 +57,24 @@ const running: Promise<void> = schedule.run(world)
 tick.after(Health)
 // @ts-expect-error the schedule only accepts systems
 schedule.add(query(Health))
+
+world.clearTrackers()
+world.runSystem(system(
+    query(entity).added(Health).changed(Health, Speed),
+    query(Speed).removed(Health),
+    query(mut(Health)).changed(Health),
+    (added, lost, updates) => {
+        for (const row of added) {
+            const id: Entity = row[0]
+            // @ts-expect-error a marker never adds a component column
+            row[1].hp++
+        }
+        for (const [speed] of lost) {
+            // @ts-expect-error filters do not grant mutable access
+            speed.dx++
+        }
+        for (const [h] of updates) h.hp++
+    },
+))
+// @ts-expect-error change filters accept component types only
+query(entity).removed(mut(Health))

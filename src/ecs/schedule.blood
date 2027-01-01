@@ -90,9 +90,10 @@ priv fn next_job(mut q: Queue, nodes: Vec<Node>) -> Decision {
 }
 
 priv fn work<L: Dispatch>(tasks: L, nodes: Vec<Node>, pools: WorkerPools,
+    log: std.sync.Shared<std.sync.Mutex<ChangeLog>>,
     state: std.sync.Mutex<Queue>, wake: std.sync.Semaphore, snapshots: std.sync.Mutex<()>
 ) {
-    let local = worker_world(pools)
+    let local = worker_world(pools, log)
     defer World.close(move local)
     loop {
         let job = state.with { mut q => next_job(mut q, nodes) }
@@ -114,12 +115,12 @@ priv fn work<L: Dispatch>(tasks: L, nodes: Vec<Node>, pools: WorkerPools,
 }
 
 priv fn parallel<L: Dispatch + std.Shareable>(tasks: L, nodes: Vec<Node>, pools: WorkerPools,
-    move q: Queue, width: u64
+    log: std.sync.Shared<std.sync.Mutex<ChangeLog>>, move q: Queue, width: u64
 ) -> Queue needs { std.tasks.Tasks } {
     let state = std.sync.Mutex.new(move q)
     let wake = std.sync.Semaphore.new(0)
     let snapshots = std.sync.Mutex.new(())
-    std.tasks.parallel_for(width) { _ => work(tasks, nodes, pools, state, wake, snapshots) }
+    std.tasks.parallel_for(width) { _ => work(tasks, nodes, pools, log, state, wake, snapshots) }
     let _ = std.sync.Mutex.into_inner(move snapshots)
     std.sync.Mutex.into_inner(move state)
 }
@@ -140,7 +141,7 @@ pub fn Schedule.run<L: Dispatch + std.Shareable>(s: Schedule<L>, mut w: World)
             complete(mut q, nodes, i)
         } else {
             let pools = share_pools(w, transfers, nodes)
-            q = parallel(s.tasks, nodes, pools, move q, width)
+            q = parallel(s.tasks, nodes, pools, w.log, move q, width)
             restore_pools(w, transfers, pools)
         }
     }

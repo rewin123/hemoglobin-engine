@@ -10,7 +10,7 @@
 времени выполнения. Blood для запуска не требуется.
 
 ```sh
-npm install ./hemoglobin-engine-0.2.0.tgz
+npm install ./hemoglobin-engine-0.3.0.tgz
 ```
 
 ```ts
@@ -87,6 +87,7 @@ try {
 | `world.insert(e, Health({ hp: 10 }))` | Добавляет или заменяет компонент. Возвращает `false` для недействительной сущности |
 | `world.remove(e, Health)` | Прежнее значение или `undefined` |
 | `world.despawn(e)` | Удаляет сущность со всеми компонентами. Возвращает `false`, если сущность недействительна |
+| `world.clearTrackers()` | Сдвигает начало наблюдения за изменениями для всех систем мира |
 | `world.close()` | Освобождает состояние и буфер обмена. Повторный вызов безопасен |
 
 Храни объект сущности, возвращённый `spawn`. Числовой индекс может повториться
@@ -113,6 +114,46 @@ try {
   значения перед записью. Если функция выбросила исключение или одно из
   значений не прошло проверку, правки компонентов этой системы отбрасываются.
   Внешние действия JS, например отрисовка, сохраняются.
+
+## Фильтры изменений
+
+```ts
+import { component, entity, i32, query, system } from "hemoglobin-engine"
+
+const Health = component({ hp: i32 })
+const watch = system(
+    query(entity).added(Health),
+    query(Health).changed(Health),
+    query(entity).removed(Health),
+    (joined, updates, lost) => {
+        for (const [e] of joined) console.log("added", e.index)
+        for (const [health] of updates) console.log("hp", health.hp)
+        for (const [e] of lost) console.log("removed", e.index)
+    },
+)
+```
+
+В [готовом примере](examples/changes.ts) одна и та же система вызывается
+несколько раз. Храни объект `system(...)` между вызовами. Для каждого мира он
+помнит свой последний успешный запуск через `world.runSystem` или `Schedule`.
+До первого вызова учитывается вся история с момента создания мира. Вызови
+`world.clearTrackers()` после загрузки сцены, чтобы пропустить начальные события
+сразу для всех систем.
+
+- `.added(T)` выбирает новые компоненты, включая добавленные при `spawn`.
+  `.changed(T)` учитывает также замены через `insert` и каждую выданную
+  строку с `mut(T)`, даже если значение осталось прежним.
+- `.removed(T)` выбирает живые сущности после снятия компонента. Повторное
+  добавление сбрасывает отметку удаления. Уничтожение сущности очищает её историю.
+- Методы принимают несколько типов и сочетаются с `.with` и `.without`.
+  Все условия должны выполняться одновременно. Фильтры сохраняют форму строки.
+  Например, `query(entity).changed(Health)` возвращает `[e]`.
+  Для доступа к здоровью напиши `query(entity, Health).changed(Health)`
+  или `query(entity, mut(Health)).changed(Health)`.
+- Отбор выполняется в WASM до вызова системы. Worker получает только
+  запрошенные столбцы. Для `.changed(T)` планировщик учитывает конфликт
+  с `mut(T)`. Свяжи наблюдателя с писателем через `.after(writer)`,
+  чтобы видеть его изменения в том же проходе.
 
 ## Schedule
 
@@ -199,6 +240,7 @@ Blood. Динамические схемы TS хранятся в отдельн
 npm ci
 npm test
 node examples/health.ts
+node examples/changes.ts
 node examples/schedule.js
 npm pack
 ```

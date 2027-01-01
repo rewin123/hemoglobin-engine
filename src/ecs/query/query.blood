@@ -1,6 +1,6 @@
 namespace hb
 
-/// Reusable, stateless description. D selects borrowed data, F only filters membership.
+/// Reusable, stateless description. D selects borrowed data, F tests metadata without requesting any values.
 @derive(Copy)
 pub struct Query<D, F: QueryRequst = All> {}
 /// Mark a component for exclusive access. Unmarked components are read-only.
@@ -27,14 +27,22 @@ impl<T: Component + std.Storable, F: QueryRequst> WriteQuery<T> for Query<Mut<T>
     }
 }
 
-priv fn visit_one<T: Component + std.Storable, F: QueryRequst>(w: World, visit: (mut T) -> ()) {
+priv fn visit_one<T: Component + std.Storable, F: QueryRequst>(w: World, write: bool, visit: (mut T) -> ()) {
     let filter = prepare<F>(w)
     match move ticket<T>(w) {
         .Claimed(t) => {
             let (lease, pool) = std.hot.box_open(move t)
             defer std.hot.box_restore(move lease, move pool)
+            let touched: Vec<u64> = []
             for i in 0..pool.values.len() {
-                if filter.matches(w, pool.slots[i]) { visit(mut pool.values[i]) }
+                if filter.matches(w, pool.slots[i]) {
+                    visit(mut pool.values[i])
+                    if write && !std.mem.same_type<F, All>() { touched.push(pool.slots[i]) }
+                }
+            }
+            if write {
+                if std.mem.same_type<F, All>() { written(w, pool.id, pool.slots[0..pool.slots.len()]) }
+                else { written(w, pool.id, touched[0..touched.len()]) }
             }
         },
         .Busy => {},

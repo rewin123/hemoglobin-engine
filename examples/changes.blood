@@ -1,0 +1,34 @@
+namespace hb.changes_example
+
+@derive(hb.Component, Copy)
+pub struct Health { pub hp: i64 }
+
+@derive(hb.System)
+priv fn watch(
+    joined: hb.SystemQuery<hb.Entity, hb.Added<Health>>,
+    updates: hb.SystemQuery<Health, hb.Changed<Health>>,
+    lost: hb.SystemQuery<hb.Entity, hb.Removed<Health>>
+) -> (u64, i64, u64) {
+    let count: u64 = 0
+    joined.each { _ => count += 1 }
+    let hp: i64 = 0
+    updates.each { h => hp += h.hp }
+    let removed: u64 = 0
+    lost.each { _ => removed += 1 }
+    (count, hp, removed)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let world = hb.World.new()
+    defer hb.World.close(move world)
+    let _ = world.spawn(Health { hp: 100 })
+    // Ignore the initial scene. Later calls remember their own last run.
+    world.clear_trackers()
+    let hero = world.spawn(Health { hp: 80 })
+    for step in 0..4 {
+        if step == 1 { let _ = world.insert(hero, Health { hp: 85 }) }
+        if step == 3 { let _ = world.remove<Health>(hero) }
+        let (added, hp, removed) = world.run_system(watch.system)
+        std.sys.Stdio.write_out("added = $added, updated hp = $hp, removed = $removed\n")?
+    }
+}

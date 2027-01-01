@@ -15,19 +15,37 @@ export function mut<C extends ComponentType>(type: C): Write<C> {
     return Object.freeze({ write: type })
 }
 
+export type ChangeFilter = Readonly<{ kind: "added" | "changed" | "removed"; type: ComponentType }>
+
 export interface Query<T extends readonly Term[] = readonly Term[]> {
     readonly terms: T
     readonly required: readonly ComponentType[]
     readonly excluded: readonly ComponentType[]
+    readonly changes: readonly ChangeFilter[]
+    added(...types: ComponentType[]): Query<T>
+    changed(...types: ComponentType[]): Query<T>
+    removed(...types: ComponentType[]): Query<T>
     with(...types: ComponentType[]): Query<T>
     without(...types: ComponentType[]): Query<T>
 }
 
-function descriptor<T extends readonly Term[]>(terms: T, required: ComponentType[], excluded: ComponentType[]): Query<T> {
+function descriptor<T extends readonly Term[]>(
+    terms: T, required: ComponentType[], excluded: ComponentType[], changes: ChangeFilter[] = [],
+): Query<T> {
+    function filter(kind: ChangeFilter["kind"], types: ComponentType[]) {
+        const extra = types.map(type => {
+            layout(type)
+            return Object.freeze({ kind, type })
+        })
+        return descriptor(terms, required, excluded, [...changes, ...extra])
+    }
     return Object.freeze({
-        terms, required: Object.freeze(required), excluded: Object.freeze(excluded),
-        with: (...types: ComponentType[]) => descriptor(terms, [...required, ...types], excluded),
-        without: (...types: ComponentType[]) => descriptor(terms, required, [...excluded, ...types]),
+        terms, required: Object.freeze(required), excluded: Object.freeze(excluded), changes: Object.freeze(changes),
+        added: (...types: ComponentType[]) => filter("added", types),
+        changed: (...types: ComponentType[]) => filter("changed", types),
+        removed: (...types: ComponentType[]) => filter("removed", types),
+        with: (...types: ComponentType[]) => descriptor(terms, [...required, ...types], excluded, changes),
+        without: (...types: ComponentType[]) => descriptor(terms, required, [...excluded, ...types], changes),
     })
 }
 
@@ -51,11 +69,11 @@ export const definition = Symbol("system")
 type Callback<R> = (...rows: Iterable<unknown[]>[]) => R
 export type Remote = { readonly url: string; readonly name: string }
 interface Definition<R> {
-    readonly id: symbol
+    readonly id: object
     readonly queries: readonly Query[]
     readonly run: Callback<R>
-    readonly predecessors: readonly symbol[]
-    readonly successors: readonly symbol[]
+    readonly predecessors: readonly object[]
+    readonly successors: readonly object[]
     readonly remote?: Remote
 }
 export interface System<R = unknown> {
@@ -89,7 +107,7 @@ export function system<const Q extends readonly Query[], R>(
     const run = args.pop()
     if (typeof run !== "function") throw new TypeError("Expected a system callback")
     return configure({
-        id: Symbol(), queries: Object.freeze(args as Query[]), run: run as Callback<R>,
+        id: Object.freeze({}), queries: Object.freeze(args as Query[]), run: run as Callback<R>,
         predecessors: Object.freeze([]), successors: Object.freeze([]),
     })
 }

@@ -6,7 +6,7 @@ priv fn heal(heroes: hb.SystemQuery<(hb.Mut<hb.example.Health>, hb.example.Regen
 }
 
 @derive(hb.System)
-priv fn double_health(heroes: hb.SystemQuery<hb.Mut<hb.example.Health>>) {
+priv fn double_health(heroes: hb.SystemQuery<hb.Mut<hb.example.Health>, hb.Changed<hb.example.Health>>) {
     heroes.each { mut hp => hp.hp *= 2 }
 }
 
@@ -22,6 +22,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, hb.ScheduleError 
     let _ = w.insert(e, hb.example.Health { hp: 10 })
     let _ = w.insert(e, hb.example.Regen { amount: 2 })
 
+    w.clear_trackers()
     let walk = hb.movement.scheduled()
     let regen = heal.scheduled()
     let schedule = hb.Schedule.new()

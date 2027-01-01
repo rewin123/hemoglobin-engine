@@ -8,6 +8,10 @@ type Access = Map<ComponentType, boolean>
 function accesses(job: System): Access {
     const result: Access = new Map()
     for (const q of job[definition].queries) {
+        // Changed reads revision metadata, which writers update on completion.
+        for (const { kind, type } of q.changes) {
+            if (kind === "changed" && !result.has(type)) result.set(type, false)
+        }
         for (const term of q.terms) {
             if (term === entity) continue
             const write = "write" in term
@@ -24,7 +28,7 @@ function conflict(a: Access, b: Access) {
 }
 
 function compile(systems: readonly System[]) {
-    const ids = new Map<symbol, number>()
+    const ids = new Map<object, number>()
     const nodes = systems.map((job, i) => {
         const { id } = job[definition]
         if (ids.has(id)) throw new Error("Duplicate system in schedule")

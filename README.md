@@ -37,6 +37,7 @@ cd web
 npm ci
 npm test
 node examples/health.ts
+node examples/changes.ts    # добавление, замена и снятие компонента
 node examples/schedule.js   # две системы в Worker, затем вывод 85 15
 ```
 
@@ -51,6 +52,7 @@ node examples/schedule.js   # две системы в Worker, затем выв
 blood run                  # корабль подбирает маяк на пятом такте
 blood run hb.example.main  # здоровье героя растёт с 80 до 85
 blood run hb.schedule_example.main  # две цепочки систем, x = 3, hp = 24
+blood run hb.changes_example.main   # наблюдение за Health
 ```
 
 Во [втором примере](examples/components.blood) компоненты игры `Health`, `Regen`
@@ -196,6 +198,10 @@ provide { std.tasks.PoolTasks } {
 |---|---|
 | `Query<Entity>` | Идентификатор каждой живой сущности, включая пустые |
 | `Query<Entity, With<A>>` | Только идентификаторы сущностей с компонентом `A` |
+| `Query<Entity, Added<A>>` | Идентификаторы сущностей, которым добавили `A` |
+| `Query<Entity, Removed<A>>` | Идентификаторы живых сущностей, у которых сняли `A` |
+| `Query<B, Changed<A>>` | Только `B` у сущностей с изменённым `A` |
+| `Query<A, Changed<A>>` | Значения изменённых `A` для чтения |
 | `Query<A>` | Ссылку на `A` для чтения |
 | `Query<Mut<A>>` | Изменяемую ссылку на `A`. Вызов требует `each(mut world)` |
 | `Query<(A, Mut<B>), Without<C>>` | `A` для чтения и `B` для изменения у сущностей без `C` |
@@ -210,6 +216,53 @@ provide { std.tasks.PoolTasks } {
 в паре режим `Mut` выбирается отдельно. Пара одинаковых типов даёт пустой результат.
 Пока обработчик держит ссылку на компонент, вложенный запрос может проверять
 его наличие, но повторно получить значение из того же пула нельзя.
+
+### Наблюдение за изменениями
+
+`Added<T>`, `Removed<T>` и `Changed<T>` работают во втором параметре
+`Query` и `SystemQuery`, в том числе внутри пар условий и `Or`.
+Фильтр отбирает строки. Доступ к значению надо запросить явно через
+`T` для чтения или `Mut<T>` для записи.
+
+```blood
+@derive(hb.System)
+priv fn watch(
+    joined: hb.SystemQuery<hb.Entity, hb.Added<Health>>,
+    updates: hb.SystemQuery<Health, hb.Changed<Health>>,
+    lost: hb.SystemQuery<hb.Entity, hb.Removed<Health>>
+) -> (u64, i64, u64) {
+    let count: u64 = 0
+    joined.each { _ => count += 1 }
+    let hp: i64 = 0
+    updates.each { h => hp += h.hp }
+    let removed: u64 = 0
+    lost.each { _ => removed += 1 }
+    (count, hp, removed)
+}
+```
+
+У каждой функции с `@derive(hb.System)` своя отметка последнего запуска
+в каждом мире. Вызов `world.run_system(watch.system)` и запуск
+`watch.scheduled()` используют одну отметку. Первый вызов видит изменения
+с момента создания мира или последнего `world.clear_trackers()`.
+Для прямого `Query.each`, замыканий и функций без обёртки `.system`
+отметку задаёт только `world.clear_trackers()`. Этот метод сдвигает
+начало наблюдения сразу для всех систем мира.
+
+- Добавление при `spawn` или `insert` отмечает и `Added`, и `Changed`.
+  Замена через `insert` обновляет только отметку `Changed`.
+- Выдача строки с `Mut<T>` отмечает `T` как изменённый даже без присваивания.
+  Сравнение значений не требуется. Чтение и пропущенные строки отметку не меняют.
+- Внутри именованной системы набор строк по фильтрам изменений остаётся
+  стабильным до конца вызова. Следующая система видит опубликованные изменения.
+  В `Schedule` фильтр `Changed<T>` синхронизируется с записью в `T`.
+  Для гарантированного наблюдения после записи укажи `.after(writer)`.
+- После `remove` совпадает только `Removed`. Повторная вставка сбрасывает
+  отметку удаления. Каждая строка выдаётся один раз за обход. После
+  `despawn` старые отметки не переходят новой сущности в том же слоте.
+
+[Пример на Blood](examples/changes.blood) и [пример на TypeScript](web/examples/changes.ts)
+показывают одинаковый жизненный цикл компонента.
 
 ## Карта проекта
 

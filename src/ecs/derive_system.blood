@@ -9,7 +9,8 @@ impl SystemParam for SystemContext {
 @deriver(hb.derive_system,
     outputs: ["fn {T}.system", "struct {T}.Task", "impl hb.SystemTask for {T}.Task", "fn {T}.scheduled"],
     uses: [hb.SystemContext, hb.SystemParam, hb.SystemTask, hb.Scheduled, hb.scheduled,
-        hb.read_pool, hb.write_pool, hb.filter_pool, hb.exclusive_access, hb.read_entities])
+        hb.read_pool, hb.write_pool, hb.filter_pool, hb.exclusive_access, hb.read_entities,
+        hb.watch_pool, hb.begin_observation, hb.end_observation])
 pub trait System {}
 
 pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -23,6 +24,7 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
     let b = std.meta.builder(s)
     let args: Vec<std.meta.CallArg> = []
     let pools: Vec<std.meta.ListItem> = []
+    let observes = false
     for p in sig.params {
         if !std.meta.is_read(p.convention) {
             return .Refuse {
@@ -35,11 +37,19 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
             std.meta.read_arg(context),
         ])
         args.push(std.meta.read_arg(param))
-        describe(s, mut b, mut pools, p.ty, .Parameter)
+        if describe(s, mut b, mut pools, p.ty, .Parameter) { observes = true }
     }
     let ty = std.meta.push_ty(mut b, .Named { def: s.uses[0], args: [] })
     let context = std.meta.ParamSig { name: "context", ty, convention: .Read, attrs: [], refined: .None }
-    let body = std.meta.fn_call(mut b, s.target, args)
+    let call = std.meta.fn_call(mut b, s.target, args)
+    let name = std.meta.str_lit(mut b, info.path)
+    let body = if observes {
+        let ctx = std.meta.param(mut b, 0)
+        let enter = std.meta.fn_call(mut b, s.uses[11], [std.meta.read_arg(ctx), std.meta.read_arg(name)])
+        let leave = std.meta.fn_call(mut b, s.uses[12], [std.meta.read_arg(ctx)])
+        let observed = std.meta.push_expr(mut b, .Defer { action: leave, body: call })
+        std.meta.push_expr(mut b, .Block { stmts: [enter], has_tail: true, tail: observed })
+    } else { call }
     let wrapper = std.meta.Item.Fn {
         name: "${sig.name}.system", params: [context], return_type: sig.return_type,
         needs: [], overflow: .Default, body,
@@ -57,7 +67,6 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
     ] }
     let output = std.meta.push_ty(mut b, .Named { def: s.uses[3], args: [task_ty] })
     let value = std.meta.quote_record(mut b, std.meta.emitted_def(1), [])
-    let name = std.meta.str_lit(mut b, info.path)
     let create = std.meta.fn_call(mut b, s.uses[4], [std.meta.read_arg(value), std.meta.read_arg(name)])
     let factory = std.meta.Item.Fn {
         name: "${sig.name}.scheduled", params: [], return_type: output,
@@ -69,13 +78,17 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
 @derive(Copy)
 priv enum Role { Parameter, Data, Filter }
 
+// Collect every access and tell the wrapper whether it needs a change cursor.
 priv fn describe(s: std.meta.Schema, mut b: std.meta.Builder, mut pools: Vec<std.meta.ListItem>,
     ty: std.meta.Ty, role: Role
-) {
+) -> bool {
     let node = std.meta.ty_node(s, ty)
     if node is .Tuple { items } {
-        for item in items { describe(s, mut b, mut pools, item, role) }
-        return
+        let observes = false
+        for item in items {
+            if describe(s, mut b, mut pools, item, role) { observes = true }
+        }
+        return observes
     }
     if node is .Named { def, args } {
         let info = std.meta.def_info(s, def)
@@ -84,36 +97,42 @@ priv fn describe(s: std.meta.Schema, mut b: std.meta.Builder, mut pools: Vec<std
         match role {
             .Parameter => {
                 if path == "hb.SystemQuery" {
-                    describe(s, mut b, mut pools, params[0], .Data)
-                    if params.len() > 1 { describe(s, mut b, mut pools, params[1], .Filter) }
-                    return
+                    let _ = describe(s, mut b, mut pools, params[0], .Data)
+                    return params.len() > 1 && describe(s, mut b, mut pools, params[1], .Filter)
                 }
             },
             .Data => {
                 if path == "hb.Entity" {
                     let expr = std.meta.fn_call(mut b, s.uses[9], [])
                     pools.push(.Value { expr })
-                    return
+                    return false
                 }
                 let seen = std.BitSet.new()
                 if pinned_data(s, ty, mut seen) {
                     let expr = std.meta.fn_call(mut b, s.uses[8], [])
                     pools.push(.Value { expr })
-                    return
+                    return false
                 }
                 if path == "hb.Mut" { add_access(mut b, mut pools, s.uses[6], params[0]) }
                 else { add_access(mut b, mut pools, s.uses[5], ty) }
-                return
+                return false
             },
             .Filter => {
-                if path == "hb.All" { return }
+                if path == "hb.All" { return false }
                 if path == "hb.Or" {
-                    for p in params { describe(s, mut b, mut pools, p, .Filter) }
-                    return
+                    let observes = false
+                    for p in params {
+                        if describe(s, mut b, mut pools, p, .Filter) { observes = true }
+                    }
+                    return observes
                 }
-                if path == "hb.With" || path == "hb.Without" {
+                if path == "hb.Changed" {
+                    add_access(mut b, mut pools, s.uses[10], params[0])
+                    return true
+                }
+                if path == "hb.With" || path == "hb.Without" || path == "hb.Added" || path == "hb.Removed" {
                     add_access(mut b, mut pools, s.uses[7], params[0])
-                    return
+                    return path == "hb.Added" || path == "hb.Removed"
                 }
             },
         }
@@ -121,6 +140,7 @@ priv fn describe(s: std.meta.Schema, mut b: std.meta.Builder, mut pools: Vec<std
     // A user-defined parameter or predicate may inspect anything in the world.
     let expr = std.meta.fn_call(mut b, s.uses[8], [])
     pools.push(.Value { expr })
+    true
 }
 
 priv fn add_access(mut b: std.meta.Builder, mut pools: Vec<std.meta.ListItem>,

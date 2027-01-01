@@ -5,6 +5,7 @@ priv struct Node {
     successors: std.BitSet = std.BitSet.new()
     reads: std.BitSet = std.BitSet.new()
     writes: std.BitSet = std.BitSet.new()
+    watches: std.BitSet = std.BitSet.new()
     filters: std.BitSet = std.BitSet.new()
     entities: bool = false
     exclusive: bool = false

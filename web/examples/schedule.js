@@ -4,7 +4,8 @@ import { Health, Energy, Regen, heal, recharge } from "./systems.js"
 const world = await createWorld()
 try {
     world.spawn(Health({ hp: 80 }), Energy({ amount: 10 }), Regen({ amount: 5 }))
-    const report = system(query(Health, Energy), rows => {
+    world.clearTrackers()
+    const report = system(query(Health, Energy).changed(Health), rows => {
         for (const [health, energy] of rows) console.log(health.hp, energy.amount)
     })
     const schedule = new Schedule()

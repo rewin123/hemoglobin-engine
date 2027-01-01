@@ -1,7 +1,7 @@
 namespace hb
 
 /// Resolve a type-level condition once per traversal, then test entity slots.
-/// Implementations should only consult membership, never fetch component values.
+/// Implementations should only consult membership or change metadata, never fetch component values.
 pub trait QueryRequst {
     fn prepare(marker: Option<Self>, world: World) -> Self
     fn matches(filter: Self, world: World, slot: u64) -> bool
@@ -15,6 +15,42 @@ pub struct With<T> { priv pool: u64 }
 pub struct Without<T> { priv pool: u64 }
 @derive(Copy)
 pub struct Or<L, R> { priv left: L, priv right: R }
+
+/// The current component was attached since the previous observation.
+pub struct Added<T> { priv slots: std.BitSet }
+
+impl<T: Component + std.Storable> QueryRequst for Added<T> {
+    fn prepare(marker: Option<Added<T>>, world: World) -> Added<T> {
+        Added<T> { slots: change_slots<T>(world, .Added) }
+    }
+    fn matches(filter: Added<T>, world: World, slot: u64) -> bool {
+        filter.slots.get(slot)
+    }
+}
+
+/// The component was removed from a still-live entity and remains absent.
+pub struct Removed<T> { priv slots: std.BitSet }
+
+impl<T: Component + std.Storable> QueryRequst for Removed<T> {
+    fn prepare(marker: Option<Removed<T>>, world: World) -> Removed<T> {
+        Removed<T> { slots: change_slots<T>(world, .Removed) }
+    }
+    fn matches(filter: Removed<T>, world: World, slot: u64) -> bool {
+        filter.slots.get(slot)
+    }
+}
+
+/// The component was added, replaced or visited mutably.
+pub struct Changed<T> { priv slots: std.BitSet }
+
+impl<T: Component + std.Storable> QueryRequst for Changed<T> {
+    fn prepare(marker: Option<Changed<T>>, world: World) -> Changed<T> {
+        Changed<T> { slots: change_slots<T>(world, .Changed) }
+    }
+    fn matches(filter: Changed<T>, world: World, slot: u64) -> bool {
+        filter.slots.get(slot)
+    }
+}
 
 impl QueryRequst for All {
     fn prepare(marker: Option<All>, world: World) -> All { All {} }

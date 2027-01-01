@@ -2,16 +2,19 @@ namespace hb
 
 /// Owns typed pools on the creating thread. Use defer World.close(move world).
 pub linear struct World {
+    priv log: std.sync.Shared<std.sync.Mutex<ChangeLog>>
+    priv observer: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     priv worker: bool = false
     priv pin: std.Pinned = std.Pinned {}
     priv entries: Vec<Entry> = []
     priv entities: Entities = Entities {}
 }
 
-pub fn World.new() -> World { World {} }
+pub fn World.new() -> World { World { log: std.sync.Shared.new_mutex(ChangeLog {}) } }
 
 pub fn World.close(move w: World) {
-    let World { entries, .. } = move w
+    let World { entries, log, .. } = move w
+    std.sync.Shared.release_mutex(move log)
     for entry in entries { (entry.destroy)(entry.handle) }
 }
 
@@ -30,6 +33,9 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
     for entry in mut w.entries {
         if entry.members.clear(e.slot) { (entry.erase)(entry.handle, e.slot) }
     }
+    std.sync.Shared.with_mutex(w.log) { mut log =>
+        for history in mut log.histories { forget_slot(mut history, e.slot) }
+    }
     release_entity(mut w.entities, e)
     true
 }
@@ -39,7 +45,9 @@ pub fn World.insert<T: Component + std.Storable>(mut w: World, e: Entity, move v
     match move ticket<T>(w) {
         .Claimed(t) => {
             let (lease, p) = std.hot.box_open(move t)
+            let fresh = row(p, e.slot) == 0
             put(mut p, e.slot, move value)
+            inserted(w, p.id, e.slot, fresh)
             let _ = w.entries[p.id - 1].members.set(e.slot)
             std.hot.box_restore(move lease, move p)
         },
@@ -68,7 +76,12 @@ pub fn World.remove<T: Component + std.Storable>(mut w: World, e: Entity) -> Opt
         .Claimed(t) => {
             let (lease, p) = std.hot.box_open(move t)
             defer std.hot.box_restore(move lease, move p)
+            if row(p, e.slot) == 0 { return .None }
             let _ = w.entries[p.id - 1].members.clear(e.slot)
+            std.sync.Shared.with_mutex(w.log) { mut log =>
+                log.revision += 1
+                record_remove(mut log.histories[p.id - 1], e.slot, log.revision)
+            }
             take(mut p, e.slot)
         },
         .Busy => .None, .Invalid => .None,

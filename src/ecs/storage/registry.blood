@@ -32,6 +32,7 @@ priv fn ticket<T: Component + std.Storable>(w: World) -> std.hot.BoxClaim<std.ho
 priv fn register<T: Component + std.Storable>(mut w: World, slot: u64, move value: T) {
     let p = Pool<T> { id: w.entries.len() + 1 }
     put(mut p, slot, move value)
+    inserted(w, p.id, slot, true)
     let handle = std.hot.box_new(move p)
     let members = std.BitSet.new()
     let _ = members.set(slot)
