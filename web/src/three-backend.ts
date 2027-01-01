@@ -1,4 +1,5 @@
 import * as THREE from "three"
+import { restoreAutoUpdate } from "./three-affine.js"
 import type { RenderBackend, RenderFrame } from "./render.js"
 import type { Entity } from "./system.js"
 
@@ -101,6 +102,7 @@ export class ThreeBackend implements RenderBackend {
         const { object } = binding
         this.#bindings.delete(entity)
         this.#owners.delete(object)
+        restoreAutoUpdate(object)
         object.removeFromParent()
         if (binding.kind === "light" && object instanceof THREE.Light) object.dispose()
         this.releaseObject?.(object, entity)

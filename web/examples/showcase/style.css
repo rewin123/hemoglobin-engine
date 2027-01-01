@@ -1,0 +1,37 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; color: #f7f7fa; background: #101018; --mint:#65f5c3 }
+body { margin:0 auto; max-width:1660px; padding:0 3vw 3rem }
+header, nav, .brand, #bar, .actions, .editorbar { display:flex; align-items:center; gap:.5rem }
+header, #bar { justify-content:space-between; flex-wrap:wrap }
+header { min-height:90px; padding:14px 0 }
+.brand { font-size:1.22rem; font-weight:750; letter-spacing:-.04em }
+.brand svg { margin-right:4px }
+small { font-size:.64em; letter-spacing:.13em; font-weight:650; color:#abaeba; margin-top:.24em }
+nav { overflow-x:auto; padding:4px; border-radius:12px; background:#1a1b26 }
+button { white-space:nowrap; padding:.64em 1.05em; background:#242635; color:#ebedf5; border:none; border-radius:8px; font:600 .89rem/1.4 system-ui; cursor:pointer }
+nav button { color:#a9aec3; background:none }
+nav [aria-current="true"], button:hover { color:white; background:#36394c }
+#edit, #compile { background:var(--mint); color:#112826 }
+#edit:hover, #compile:hover { background:#c2ffe9 }
+button:disabled { opacity:.5 }
+main { width:min(100%, max(720px, (100dvh - 190px)*16/9)); margin:auto }
+#stage { position:relative; background:#1b1b2a; width:100%; border-radius:18px; overflow:hidden; isolation:isolate }
+canvas { display:block; width:100%; aspect-ratio:16/9; touch-action:none }
+#stage:fullscreen { display:grid; place-items:center; background:#080811 }
+#stage:fullscreen canvas { width:min(100vw, 100vh * 16 / 9) }
+#loading { position:absolute; inset:0; display:grid; place-items:center; padding:2em; background:#111322da }
+#bar { margin:1rem 0; gap:1em; color:#babdcc; font-size:.93em }
+#editor, #results { display:block; border:1px solid #333546; border-radius:14px; background:#191a25; color:#d5d9eb; overflow:hidden }
+#results { padding:1.1em; margin-bottom:1em }
+.editorbar { padding:1rem; flex-wrap:wrap }
+#status { font-size:.9rem; color:#b1c0d4; margin-right:auto; padding:0 .6rem }
+#status.error { color:#ffa099 }
+textarea { width:100%; border:none; display:block; padding:1rem; background:#0e101a; color:#b6f7dd; font:16px/1.5 monospace; white-space:pre; resize:vertical }
+@media(max-width:770px) {
+    nav { width:100% }
+    button { font-size:.8rem; padding:.6em .8em }
+    #stage { border-radius:10px }
+    #hint { font-size:.92em }
+    #status { order:2; width:100%; padding:0 }
+}

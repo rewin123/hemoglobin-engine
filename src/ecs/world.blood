@@ -30,6 +30,7 @@ pub fn World.spawn<T: Bundle>(mut w: World, move bundle: T) -> Entity {
 
 pub fn World.despawn(mut w: World, e: Entity) -> bool {
     if !w.alive(e) { return false }
+    detach_edges(mut w, e)
     for entry in mut w.entries {
         if entry.members.clear(e.slot) { (entry.erase)(entry.handle, e.slot) }
     }
@@ -41,6 +42,16 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
 }
 
 pub fn World.insert<T: Component + std.Storable>(mut w: World, e: Entity, move value: T) -> bool {
+    if std.mem.same_type<T, Children>() { return false }
+    if std.mem.same_type<T, ChildOf>() {
+        // A typed box transfers ownership only after the nominal type check.
+        let edge = std.hot.box_into_inner<ChildOf>(std.hot.box_new(move value))
+        return w.set_parent(e, edge.parent)
+    }
+    insert_raw(mut w, e, move value)
+}
+
+priv fn insert_raw<T: Component + std.Storable>(mut w: World, e: Entity, move value: T) -> bool {
     if !w.alive(e) { return false }
     match move ticket<T>(w) {
         .Claimed(t) => {
@@ -71,6 +82,12 @@ pub fn World.get<T: Component + std.Storable + std.Clone>(w: World, e: Entity) -
 }
 
 pub fn World.remove<T: Component + std.Storable>(mut w: World, e: Entity) -> Option<T> {
+    if std.mem.same_type<T, Children>() { return .None }
+    if std.mem.same_type<T, ChildOf>() { unlink_child(mut w, e) }
+    remove_raw<T>(mut w, e)
+}
+
+priv fn remove_raw<T: Component + std.Storable>(mut w: World, e: Entity) -> Option<T> {
     if !w.alive(e) { return .None }
     match move ticket<T>(w) {
         .Claimed(t) => {

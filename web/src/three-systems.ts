@@ -1,4 +1,5 @@
 import * as THREE from "three"
+import { applyGlobal, restoreAutoUpdate } from "./three-affine.js"
 import { Render, type App, type Plugin } from "./app.js"
 import { component, bool, type ComponentData } from "./component.js"
 import { RenderPlugin, getRenderBackend, getRenderFrame, LightKind, type RenderFrame } from "./render.js"
@@ -126,7 +127,25 @@ function createSystems(app: App, options: ThreeSystemOptions): ThreeSystems {
             if (!three) return
             const frame = getRenderFrame(app)
             const flags = new Map(rows)
-            three.forEachObject((object, e) => run(object, e, frame, flags.get(e)))
+            if (name !== "transforms" || !frame.globalTransforms.size) {
+                three.forEachObject((object, e) => run(object, e, frame, flags.get(e)))
+                return
+            }
+            // A user can attach an already nested Three.js object before its parent.
+            const pending = new Map<THREE.Object3D, Entity>()
+            three.forEachObject((object, e) => pending.set(object, e))
+            for (const object of pending.keys()) {
+                const chain: THREE.Object3D[] = []
+                for (let at: THREE.Object3D | null = object; at; at = at.parent) {
+                    if (pending.has(at)) chain.push(at)
+                }
+                while (chain.length) {
+                    const node = chain.pop()!
+                    const e = pending.get(node)!
+                    pending.delete(node)
+                    run(node, e, frame, flags.get(e))
+                }
+            }
         })
         task = afterObjects(select(name, task))
         if (enabled("cameras")) task = task.after(cameraSystem)
@@ -134,6 +153,9 @@ function createSystems(app: App, options: ThreeSystemOptions): ThreeSystems {
         return task
     }
     const transforms = channel("transforms", (object, entity, frame, flags) => {
+        const global = frame.globalTransforms.get(entity)
+        if (global) return applyGlobal(object, global, flags)
+        restoreAutoUpdate(object)
         const t = frame.transforms.get(entity)
         if (!t) return
         if (flags?.position !== false) object.position.set(t.x, t.y, t.z)

@@ -57,6 +57,7 @@ priv fn visit_pair<A: Component + std.Storable, B: Component + std.Storable, F: 
     w: World, write_a: bool, write_b: bool, f: (mut A, mut B) -> ()
 ) {
     if std.mem.same_type<A, B>() { return }
+    if (write_a && relationship<A>()) || (write_b && relationship<B>()) { return }
     let filter = prepare<F>(w)
     match move ticket<A>(w) {
         .Claimed(left) => {

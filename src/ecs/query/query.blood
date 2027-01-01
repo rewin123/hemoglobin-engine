@@ -28,6 +28,7 @@ impl<T: Component + std.Storable, F: QueryRequst> WriteQuery<T> for Query<Mut<T>
 }
 
 priv fn visit_one<T: Component + std.Storable, F: QueryRequst>(w: World, write: bool, visit: (mut T) -> ()) {
+    if write && relationship<T>() { return }
     let filter = prepare<F>(w)
     match move ticket<T>(w) {
         .Claimed(t) => {

@@ -1,0 +1,60 @@
+namespace hb
+
+test "hierarchy composes parent rotation, scale and translation independent of slot order" {
+    let app = App.new()
+    defer App.close(move app)
+    app.add(HierarchyPlugin {})
+    let leaf = app.world.spawn(Transform.from_xyz(1.0, 0.0, 0.0))
+    let middle = app.world.spawn(Transform {
+        translation: Vec3 { x: 1.0 },
+        rotation: Quat { z: 0.70710678, w: 0.70710678 },
+    })
+    let group = app.world.spawn_empty()
+    let root = app.world.spawn(Transform {
+        translation: Vec3 { x: 10.0 },
+        rotation: Quat { z: 0.70710678, w: 0.70710678 },
+        scale: Vec3 { x: 2.0, y: 3.0, z: 1.0 },
+    })
+    assert app.world.set_parent(leaf, middle)
+    assert app.world.set_parent(middle, group)
+    assert app.world.set_parent(group, root)
+    app.update()?
+    let .Some(g) = app.world.get<GlobalTransform>(leaf) else { assert false; return }
+    assert (g.translation.x - 7.0).abs() < 0.00001
+    assert (g.translation.y - 2.0).abs() < 0.00001
+    let point = g.transform_point(Vec3 { y: 1.0 })
+    assert (point.x - 7.0).abs() < 0.00001 && point.y.abs() < 0.00001
+    assert app.world.get<GlobalTransform>(group).is_none()
+    let _ = app.world.remove<Transform>(middle)
+    app.update()?
+    assert app.world.get<GlobalTransform>(middle).is_none()
+    let .Some(g2) = app.world.get<GlobalTransform>(leaf) else { assert false; return }
+    assert (g2.translation.x - 10.0).abs() < 0.00001
+    assert (g2.translation.y - 2.0).abs() < 0.00001
+    assert app.world.remove_parent(leaf)
+    app.world.run_commands(propagate_transforms.system)
+    let .Some(local) = app.world.get<GlobalTransform>(leaf) else { assert false; return }
+    assert local.translation.x == 1.0 && local.translation.y == 0.0
+}
+
+test "deep trees preserve local transforms and unchanged globals do not mark rows dirty" {
+    let w = World.new()
+    defer World.close(move w)
+    let root = w.spawn(Transform.from_xyz(1.0, 0.0, 0.0))
+    let tip = root
+    for i in 0..1024 {
+        tip = w.spawn((Transform.from_xyz(1.0, 0.0, 0.0), ChildOf { parent: tip }))
+    }
+    assert !w.set_parent(root, tip)
+    w.update_global_transforms()
+    let .Some(g) = w.get<GlobalTransform>(tip) else { assert false; return }
+    assert g.translation.x == 1025.0
+    w.clear_trackers()
+    w.update_global_transforms()
+    Query<Entity, Changed<GlobalTransform>> {}.each(w) { e => assert false }
+    assert w.remove_parent(tip)
+    w.update_global_transforms()
+    let changed: Vec<Entity> = []
+    Query<Entity, Changed<GlobalTransform>> {}.each(w) { e => changed.push(e) }
+    assert changed == [tip]
+}

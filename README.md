@@ -4,6 +4,28 @@
 Один `World` хранит компоненты разных типов. Добавить новый тип можно в коде игры,
 без списка компонентов в движке и без `@derive(World)`.
 
+## Blood в браузере
+
+[Четыре интерактивные сцены](web/examples/showcase/) демонстрируют полёт
+100 000 птиц с редактором систем, строительство на острове, город с 10 000
+жителей и орбитальную станцию с моделью атмосферы и загружаемыми модами.
+Кнопка Benchmark сравнивает обновление координат на Blood, JS, bitECS и
+Bevy ECS в одном браузере. [Методика и замеры](benchmarks/showcase/README.md)
+и [планы четырёх сцен](docs/showcase/README.md) лежат рядом с исходниками.
+
+Из каталога web выполните `npm ci`, `npm run build` и `python3 -m http.server 8080`.
+Откройте `http://localhost:8080/examples/showcase/`. Владельцу готового
+[статического пакета](web/README.md#редактор-blood-в-браузере) достаточно HTTP
+или CDN. Встроенный [компилятор](web/compiler/README.md) поддерживает
+численные системы с несколькими Query, арифметику и SIMD. Это подмножество
+Blood без произвольной стандартной библиотеки и пользовательских derive.
+
+[Связи ChildOf, Parent и Children](docs/showcase/hierarchy.md) и
+`HierarchyPlugin` вычисляют мировую аффинную матрицу для рендера.
+Запустите `blood run hb.hierarchy_example.main`. [Векторы SIMD](docs/vectors.md)
+доступны в Blood и [TypeScript](docs/vectors-ts.md) для размерностей 2, 3 и 4
+с координатами f32 или i32.
+
 ## 3D и Three.js
 
 В [Penguin Drift](web/examples/penguin-drift/index.html) веди стаю по ледяной

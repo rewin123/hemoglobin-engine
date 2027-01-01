@@ -1,0 +1,106 @@
+namespace hb
+
+/// World-space affine transform. Three basis columns preserve skew from nested TRS.
+@repr(C) @derive(Component, Copy)
+pub struct GlobalTransform {
+    pub x_axis: Vec3 = Vec3 { x: 1.0 }
+    pub y_axis: Vec3 = Vec3 { y: 1.0 }
+    pub z_axis: Vec3 = Vec3 { z: 1.0 }
+    pub translation: Vec3 = Vec3 {}
+}
+
+pub fn GlobalTransform.transform_vector(g: GlobalTransform, v: Vec3) -> Vec3 {
+    g.x_axis.scale(v.x).add(g.y_axis.scale(v.y)).add(g.z_axis.scale(v.z))
+}
+
+pub fn GlobalTransform.transform_point(g: GlobalTransform, point: Vec3) -> Vec3 {
+    g.transform_vector(point).add(g.translation)
+}
+
+/// Multiply by a local transform with a unit quaternion in xyzw order.
+pub fn GlobalTransform.mul_transform(g: GlobalTransform, local: Transform) -> GlobalTransform {
+    let q = local.rotation
+    let s = local.scale
+    GlobalTransform {
+        x_axis: g.transform_vector(Vec3 {
+            x: (1.0 - 2.0 * (q.y * q.y + q.z * q.z)) * s.x,
+            y: 2.0 * (q.x * q.y + q.w * q.z) * s.x,
+            z: 2.0 * (q.x * q.z - q.w * q.y) * s.x,
+        }),
+        y_axis: g.transform_vector(Vec3 {
+            x: 2.0 * (q.x * q.y - q.w * q.z) * s.y,
+            y: (1.0 - 2.0 * (q.x * q.x + q.z * q.z)) * s.y,
+            z: 2.0 * (q.y * q.z + q.w * q.x) * s.y,
+        }),
+        z_axis: g.transform_vector(Vec3 {
+            x: 2.0 * (q.x * q.z + q.w * q.y) * s.z,
+            y: 2.0 * (q.y * q.z - q.w * q.x) * s.z,
+            z: (1.0 - 2.0 * (q.x * q.x + q.y * q.y)) * s.z,
+        }),
+        translation: g.transform_point(local.translation),
+    }
+}
+
+priv fn same_vector(a: Vec3, b: Vec3) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+priv fn same_global(a: GlobalTransform, b: GlobalTransform) -> bool {
+    same_vector(a.translation, b.translation) &&
+        same_vector(a.x_axis, b.x_axis) && same_vector(a.y_axis, b.y_axis) && same_vector(a.z_axis, b.z_axis)
+}
+
+@derive(Copy)
+priv struct Branch { entity: Entity, inherited: GlobalTransform }
+
+/// Traverse each tree without recursion. A grouping node needs no Transform.
+pub fn World.update_global_transforms(mut w: World) {
+    let child_of = prepare<With<ChildOf>>(w)
+    let parents = prepare<With<Children>>(w)
+    let locals = prepare<With<Transform>>(w)
+    let previous_globals = prepare<With<GlobalTransform>>(w)
+    let stack: Vec<Branch> = []
+    for slot in 0..w.entities.generations.len() {
+        let .Some(root) = live_entity(w.entities, slot) else { continue }
+        if child_of.matches(w, slot) { continue }
+        if !locals.matches(w, slot) && !parents.matches(w, slot) && !previous_globals.matches(w, slot) {
+            continue
+        }
+        stack.push(Branch { entity: root, inherited: GlobalTransform {} })
+        while stack.try_pop() is .Some(branch) {
+            let e = branch.entity
+            let global = branch.inherited
+            if w.get<Transform>(e) is .Some(local) {
+                global = global.mul_transform(local)
+                let changed = match w.get<GlobalTransform>(e) {
+                    .Some(previous) => !same_global(previous, global),
+                    .None => true,
+                }
+                if changed { let _ = w.insert(e, global) }
+            } else if previous_globals.matches(w, e.slot) { let _ = w.remove<GlobalTransform>(e) }
+            if parents.matches(w, e.slot) {
+                for child in w.children(e) {
+                    stack.push(Branch { entity: child, inherited: global })
+                }
+            }
+        }
+    }
+}
+
+priv struct Propagate {}
+impl Command for Propagate {
+    fn apply(move command: Propagate, mut w: World) { w.update_global_transforms() }
+}
+
+@derive(System)
+pub fn propagate_transforms(mut commands: Commands) {
+    commands.queue(Propagate {})
+}
+
+@derive(Copy)
+pub struct HierarchyPlugin {}
+impl Plugin for HierarchyPlugin {
+    fn build(plugin: HierarchyPlugin, mut app: App) {
+        app.add_system(.PostUpdate, propagate_transforms.scheduled())
+    }
+}

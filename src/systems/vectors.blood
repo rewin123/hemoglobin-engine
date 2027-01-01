@@ -1,0 +1,143 @@
+namespace hb
+
+// xyz stays packed in storage. Only the register form pads unused lanes to zero.
+@repr(C) @derive(Component, Copy)
+pub struct Vec2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+@repr(C) @derive(Component, Copy)
+pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+@repr(C) @derive(Component, Copy)
+pub struct Vec4 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 0.0 }
+
+@repr(C) @derive(Component, Copy, Eq, std.Hash)
+pub struct Vec2i { pub x: i32 = 0, pub y: i32 = 0 }
+@repr(C) @derive(Component, Copy, Eq, std.Hash)
+pub struct Vec3i { pub x: i32 = 0, pub y: i32 = 0, pub z: i32 = 0 }
+@repr(C) @derive(Component, Copy, Eq, std.Hash)
+pub struct Vec4i { pub x: i32 = 0, pub y: i32 = 0, pub z: i32 = 0, pub w: i32 = 0 }
+
+pub fn Vec2.new(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+pub fn Vec3.new(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+pub fn Vec4.new(x: f32, y: f32, z: f32, w: f32) -> Vec4 { Vec4 { x, y, z, w } }
+pub fn Vec2i.new(x: i32, y: i32) -> Vec2i { Vec2i { x, y } }
+pub fn Vec3i.new(x: i32, y: i32, z: i32) -> Vec3i { Vec3i { x, y, z } }
+pub fn Vec4i.new(x: i32, y: i32, z: i32, w: i32) -> Vec4i { Vec4i { x, y, z, w } }
+
+/// Implementations zero unused lanes when packing and ignore them when unpacking.
+pub trait FloatVector {
+    fn lanes(v: Self) -> simd<f32, 4>
+    fn from_lanes(v: simd<f32, 4>) -> Self
+    // Exclude padding so a sum of negative zeros retains its sign.
+    fn dot(a: Self, b: Self) -> f32
+
+    fn add(a: Self, b: Self) -> Self {
+        FloatVector.from_lanes(std.simd.f32x4.add(a.lanes(), b.lanes()))
+    }
+    fn sub(a: Self, b: Self) -> Self {
+        FloatVector.from_lanes(std.simd.f32x4.sub(a.lanes(), b.lanes()))
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        FloatVector.from_lanes(std.simd.f32x4.mul(a.lanes(), b.lanes()))
+    }
+    fn div(a: Self, b: Self) -> Self {
+        FloatVector.from_lanes(std.simd.f32x4.div(a.lanes(), b.lanes()))
+    }
+    fn scale(v: Self, factor: f32) -> Self {
+        FloatVector.from_lanes(std.simd.f32x4.mul(v.lanes(), std.simd.f32x4.splat(factor)))
+    }
+    fn length_squared(v: Self) -> f32 { v.dot(v) }
+    fn length(v: Self) -> f32 { v.length_squared().sqrt() }
+}
+
+impl FloatVector for Vec2 {
+    fn dot(a: Vec2, b: Vec2) -> f32 {
+        let v = a.mul(b)
+        v.x + v.y
+    }
+    fn lanes(v: Vec2) -> simd<f32, 4> { std.simd.f32x4.from_array([v.x, v.y, 0.0, 0.0]) }
+    fn from_lanes(v: simd<f32, 4>) -> Vec2 {
+        let a = std.simd.f32x4.to_array(v)
+        Vec2.new(a[0], a[1])
+    }
+}
+impl FloatVector for Vec3 {
+    fn dot(a: Vec3, b: Vec3) -> f32 {
+        let v = a.mul(b)
+        v.x + v.y + v.z
+    }
+    fn lanes(v: Vec3) -> simd<f32, 4> { std.simd.f32x4.from_array([v.x, v.y, v.z, 0.0]) }
+    fn from_lanes(v: simd<f32, 4>) -> Vec3 {
+        let a = std.simd.f32x4.to_array(v)
+        Vec3.new(a[0], a[1], a[2])
+    }
+}
+impl FloatVector for Vec4 {
+    fn dot(a: Vec4, b: Vec4) -> f32 {
+        let v = a.mul(b)
+        v.x + v.y + v.z + v.w
+    }
+    fn lanes(v: Vec4) -> simd<f32, 4> { std.simd.f32x4.from_array([v.x, v.y, v.z, v.w]) }
+    fn from_lanes(v: simd<f32, 4>) -> Vec4 {
+        let a = std.simd.f32x4.to_array(v)
+        Vec4.new(a[0], a[1], a[2], a[3])
+    }
+}
+
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    let yz = Vec3.new(a.y, a.z, a.x).mul(Vec3.new(b.z, b.x, b.y))
+    let zy = Vec3.new(a.z, a.x, a.y).mul(Vec3.new(b.y, b.z, b.x))
+    yz.sub(zy)
+}
+
+// Integer arithmetic uses the same low 32 bits as WASM i32x4.
+@overflow(wrap)
+priv fn mul_i32x4(a: simd<i32, 4>, b: simd<i32, 4>) -> simd<i32, 4> { a * b }
+
+/// All operations, including horizontal sums, wrap independently of build mode.
+pub trait IntVector {
+    fn lanes(v: Self) -> simd<i32, 4>
+    fn from_lanes(v: simd<i32, 4>) -> Self
+
+    fn add(a: Self, b: Self) -> Self {
+        IntVector.from_lanes(std.simd.i32x4.wrapping_add(a.lanes(), b.lanes()))
+    }
+    fn sub(a: Self, b: Self) -> Self {
+        IntVector.from_lanes(std.simd.i32x4.wrapping_sub(a.lanes(), b.lanes()))
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        IntVector.from_lanes(mul_i32x4(a.lanes(), b.lanes()))
+    }
+    fn scale(v: Self, factor: i32) -> Self {
+        IntVector.from_lanes(mul_i32x4(v.lanes(), std.simd.i32x4.splat(factor)))
+    }
+    fn dot(a: Self, b: Self) -> i32 {
+        std.simd.i32x4.reduce_add(mul_i32x4(a.lanes(), b.lanes()))
+    }
+}
+
+impl IntVector for Vec2i {
+    fn lanes(v: Vec2i) -> simd<i32, 4> { std.simd.i32x4.from_array([v.x, v.y, 0, 0]) }
+    fn from_lanes(v: simd<i32, 4>) -> Vec2i {
+        let a = std.simd.i32x4.to_array(v)
+        Vec2i.new(a[0], a[1])
+    }
+}
+impl IntVector for Vec3i {
+    fn lanes(v: Vec3i) -> simd<i32, 4> { std.simd.i32x4.from_array([v.x, v.y, v.z, 0]) }
+    fn from_lanes(v: simd<i32, 4>) -> Vec3i {
+        let a = std.simd.i32x4.to_array(v)
+        Vec3i.new(a[0], a[1], a[2])
+    }
+}
+impl IntVector for Vec4i {
+    fn lanes(v: Vec4i) -> simd<i32, 4> { std.simd.i32x4.from_array([v.x, v.y, v.z, v.w]) }
+    fn from_lanes(v: simd<i32, 4>) -> Vec4i {
+        let a = std.simd.i32x4.to_array(v)
+        Vec4i.new(a[0], a[1], a[2], a[3])
+    }
+}
+
+pub fn Vec3i.cross(a: Vec3i, b: Vec3i) -> Vec3i {
+    let yz = Vec3i.new(a.y, a.z, a.x).mul(Vec3i.new(b.z, b.x, b.y))
+    let zy = Vec3i.new(a.z, a.x, a.y).mul(Vec3i.new(b.y, b.z, b.x))
+    yz.sub(zy)
+}

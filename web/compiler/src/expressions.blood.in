@@ -1,0 +1,158 @@
+namespace blood
+
+priv fn mod_method(s: Surface, id: SurfaceExprId, mut m: ModSystem, mut ops: Vec<u8>, depth: u32) -> ModType fails { Rejected } {
+    let node = s.exprs[id.index()]
+    let at = node.span.lo
+    let .DotCall { recv, member, args, type_args, .. } = node.kind else { fail parse_gap(at, "Expected a method") }
+    if member == "new" { return mod_vector(s, id, recv, mut m, mut ops, depth)? }
+    let arity: u64 = match member {
+        "abs" | "ceil" | "floor" | "trunc" | "sqrt" | "length" | "length_squared" => 0,
+        "add" | "sub" | "mul" | "div" | "scale" | "min" | "max" | "dot" | "cross" => 1,
+        "clamp" => 2,
+        _ => fail parse_gap(at, "Unsupported method ${member}"),
+    }
+    if !type_args.is_empty() || args.len() != arity { fail parse_gap(at, "Wrong number of arguments to ${member}") }
+    let ty = mod_expr(s, recv, mut m, mut ops, false, depth + 1)?
+    for i in 0..args.len() {
+        if !(args[i].binder is .View) { fail parse_gap(at, "Expected a value") }
+        let other = mod_expr(s, args[i].value, mut m, mut ops, ty.integer, depth + 1)?
+        if member == "scale" {
+            if ty.lanes == 1 || other.lanes != 1 || ty.integer != other.integer {
+                fail parse_gap(at, "scale needs a vector and its scalar type")
+            }
+            mod_simd(mut ops, if ty.integer { 0x11u64 } else { 0x13u64 })
+        } else if ty != other { fail parse_gap(at, "Mismatched method argument type") }
+        if member == "clamp" && i == 0 { mod_arithmetic(mut ops, ty, "max", at)? }
+    }
+    if member == "dot" || member == "length" || member == "length_squared" {
+        return mod_reduce(mut ops, mut m, ty, member, at)?
+    }
+    if member == "cross" {
+        mod_cross(mut ops, mut m, ty, at)?
+    } else if arity != 0 {
+        let op = if member == "scale" { "mul" } else if member == "clamp" { "min" } else { member.clone() }
+        mod_arithmetic(mut ops, ty, op, at)?
+    } else if ty.lanes > 1 {
+        let code: u64 = match member {
+            "abs" => if ty.integer { 0xa0 } else { 0xe0 },
+            "sqrt" if !ty.integer => 0xe3,
+            _ => fail parse_gap(at, "Unsupported vector method"),
+        }
+        mod_simd(mut ops, code)
+    } else {
+        if ty.integer { fail parse_gap(at, "Expected f32") }
+        let code: u8 = match member {
+            "abs" => 0x8b, "ceil" => 0x8d, "floor" => 0x8e, "trunc" => 0x8f, "sqrt" => 0x91,
+            _ => fail parse_gap(at, "Unsupported f32 method"),
+        }
+        ops.push(code)
+    }
+    ty
+}
+
+priv fn mod_expr(s: Surface, id: SurfaceExprId, mut m: ModSystem, mut ops: Vec<u8>,
+                 integer: bool, depth: u32) -> ModType fails { Rejected } {
+    let node = s.exprs[id.index()]
+    let at = node.span.lo
+    if depth > 48 { fail parse_gap(at, "Expression too deep") }
+    match node.kind {
+        .Path { name } => {
+            if mod_variable(m, name) is .Some((local, ty)) {
+                mod_local(mut ops, 0x20, local)
+                ty
+            } else {
+                let p = mod_place(s, id, m, false)?
+                mod_load(mut ops, p)
+                p.ty
+            }
+        },
+        .Field { base, name } => {
+            let field = match s.exprs[base.index()].kind {
+                .Path { name: root } => mod_variable(m, root).is_none(),
+                .Field => true,
+                _ => false,
+            }
+            if field {
+                let p = mod_place(s, id, m, false)?
+                mod_load(mut ops, p)
+                p.ty
+            } else {
+                let vector = mod_expr(s, base, mut m, mut ops, false, depth + 1)?
+                let lane = mod_axis(vector, name, at)?
+                mod_simd(mut ops, if vector.integer { 0x1bu64 } else { 0x1fu64 })
+                ops.push(lane)
+                ModType { integer: vector.integer }
+            }
+        },
+        .Construct { head, .. } => mod_vector(s, id, head, mut m, mut ops, depth)?,
+        .Lit { spelling } => {
+            let literal = std.text.replace(spelling, "_", "")
+            if (integer && !spelling.ends_with("f32")) || spelling.ends_with("i32") {
+                let decimal = (try std.text.strip_suffix(literal, "i32")).ok() ?? literal.clone()
+                let n = std.num.parse_i64(decimal) ?? fail parse_gap(at, "Expected an i32 literal")
+                if n < -2147483648 || n > 2147483647 { fail parse_gap(at, "Integer out of range") }
+                ops.push(0x41)
+                binfmt.push_sleb128(mut ops, n)
+                ModType { integer: true }
+            } else {
+                let decimal = (try std.text.strip_suffix(literal, "f32")).ok() ?? literal.clone()
+                let n = std.num.parse_f32(decimal) ?? fail parse_gap(at, "Expected an f32 number")
+                if !n.is_finite() { fail parse_gap(at, "Non-finite constant") }
+                ops.push(0x43)
+                ops.push_u32_le(n.to_bits())
+                ModType {}
+            }
+        },
+        .Unary { op: .Neg, operand } => {
+            if s.exprs[operand.index()].kind is .Lit { spelling } {
+                let magnitude = std.text.replace(spelling, "_", "")
+                if (integer && magnitude == "2147483648") || magnitude == "2147483648i32" {
+                    ops.append_copy([0x41, 0x80, 0x80, 0x80, 0x80, 0x78])
+                    return ModType { integer: true }
+                }
+            }
+            let ty = mod_expr(s, operand, mut m, mut ops, integer, depth + 1)?
+            if ty.lanes > 1 { mod_simd(mut ops, if ty.integer { 0xa1u64 } else { 0xe1u64 }) }
+            else if ty.integer { ops.append_copy([0x41, 0x7f, 0x6c]) }
+            else { ops.push(0x8c) }
+            ty
+        },
+        .Binary { op, lhs, rhs } => {
+            let name = match op {
+                .Add => "add", .Sub => "sub", .Mul => "mul", .Div => "div",
+                _ => fail parse_gap(at, "Expected +, -, * or /"),
+            }
+            let left = mod_expr(s, lhs, mut m, mut ops, integer, depth + 1)?
+            let right_ops: Vec<u8> = []
+            let right = mod_expr(s, rhs, mut m, mut right_ops, left.integer, depth + 1)?
+            if left.integer != right.integer { fail parse_gap(at, "Cannot mix i32 and f32") }
+            let splat = if left.integer { 0x11u64 } else { 0x13u64 }
+            if left.lanes == 1 && right.lanes > 1 && name == "mul" { mod_simd(mut ops, splat) }
+            ops.append_copy(right_ops)
+            let ty = if left == right { left }
+                else if left.lanes == 1 && name == "mul" { right }
+                else if right.lanes == 1 && (name == "mul" || name == "div") {
+                    mod_simd(mut ops, splat)
+                    left
+                } else { fail parse_gap(at, "Mismatched vector sizes or scalar operands") }
+            mod_arithmetic(mut ops, ty, name, at)?
+            ty
+        },
+        .DotCall => mod_method(s, id, mut m, mut ops, depth)?,
+        .Block { stmts, tail: .Some(tail) } if stmts.is_empty() => mod_expr(s, tail, mut m, mut ops, integer, depth + 1)?,
+        .If { cond, then_branch, else_branch: .Some(other) } => {
+            mod_condition(s, cond, mut m, mut ops, depth + 1)?
+            let branch: Vec<u8> = []
+            let ty = mod_expr(s, then_branch, mut m, mut branch, integer, depth + 1)?
+            ops.push(0x04)
+            ops.push(mod_wasm_type(ty))
+            ops.append_copy(branch)
+            ops.push(0x05)
+            let other_ty = mod_expr(s, other, mut m, mut ops, ty.integer, depth + 1)?
+            if ty != other_ty { fail parse_gap(at, "if branches need matching types") }
+            ops.push(0x0b)
+            ty
+        },
+        _ => fail parse_gap(at, "Unsupported expression"),
+    }
+}

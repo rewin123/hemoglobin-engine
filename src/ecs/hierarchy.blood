@@ -1,0 +1,106 @@
+namespace hb
+
+/// A structural edge. Spawn with ChildOf { parent } or change it via set_parent.
+@derive(Component, Copy)
+pub struct ChildOf { pub parent: Entity }
+
+/// Parent is a spawn shorthand that attaches the same ChildOf component.
+@derive(Copy)
+pub struct Parent { pub entity: Entity }
+impl Bundle for Parent {
+    fn attach(move edge: Parent, mut w: World, child: Entity) {
+        let _ = w.set_parent(child, edge.entity)
+    }
+}
+
+/// Maintained by the world in attachment order. Empty parents lack this component.
+pub struct Children { pub entities: Vec<Entity> }
+impl Component for Children {
+    fn component_name(value: Children) -> str { "hb.Children" }
+}
+
+// Both sides are queryable, but neither side can be changed independently.
+priv fn relationship<T>() -> bool {
+    std.mem.same_type<T, ChildOf>() || std.mem.same_type<T, Children>()
+}
+
+pub fn World.parent(w: World, child: Entity) -> Option<Entity> {
+    let .Some(edge) = w.get<ChildOf>(child) else { return .None }
+    .Some(edge.parent)
+}
+
+pub fn World.children(w: World, parent: Entity) -> Vec<Entity> {
+    let .Some(list) = w.get<Children>(parent) else { return [] }
+    move list.entities
+}
+
+// Append in-place to avoid copying the growing Vec each time a sibling is added.
+priv fn append_child(mut w: World, parent: Entity, child: Entity) {
+    match move ticket<Children>(w) {
+        .Claimed(t) => {
+            let (lease, p) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move p)
+            let at = row(p, parent.slot)
+            if at != 0 {
+                p.values[at - 1].entities.push(child)
+                written(w, p.id, p.slots[at - 1..at])
+                return
+            }
+        },
+        .Busy => return,
+        .Invalid => {},
+    }
+    let _ = insert_raw(mut w, parent, Children { entities: [child] })
+}
+
+priv fn unlink_child(mut w: World, child: Entity) {
+    let .Some(parent) = w.parent(child) else { return }
+    let children = w.children(parent)
+    let n: u64 = 0
+    for i in 0..children.len() {
+        if children[i] != child {
+            children[n] = children[i]
+            n += 1
+        }
+    }
+    if n == 0 { let _ = remove_raw<Children>(mut w, parent) }
+    else {
+        children.truncate(n)
+        let _ = insert_raw(mut w, parent, Children { entities: move children })
+    }
+}
+
+priv fn detach_edges(mut w: World, e: Entity) {
+    unlink_child(mut w, e)
+    for child in w.children(e) { let _ = remove_raw<ChildOf>(mut w, child) }
+}
+
+/// Keep local coordinates. A failed edit leaves both sides of the old edge intact.
+pub fn World.set_parent(mut w: World, child: Entity, parent: Entity) -> bool {
+    if !w.alive(child) || !w.alive(parent) || child == parent { return false }
+    if w.parent(child) == .Some(parent) { return true }
+    // A new leaf cannot already be an ancestor of the requested parent.
+    if prepare<With<Children>>(w).matches(w, child.slot) {
+        let at = parent
+        while w.parent(at) is .Some(next) {
+            if next == child { return false }
+            at = next
+        }
+    }
+    unlink_child(mut w, child)
+    let _ = insert_raw(mut w, child, ChildOf { parent })
+    append_child(mut w, parent, child)
+    true
+}
+
+pub fn World.remove_parent(mut w: World, child: Entity) -> bool {
+    w.remove<ChildOf>(child).is_some()
+}
+
+pub fn Commands.set_parent(mut commands: Commands, child: Entity, parent: Entity) {
+    commands.insert(child, ChildOf { parent })
+}
+
+pub fn Commands.remove_parent(mut commands: Commands, child: Entity) {
+    commands.remove<ChildOf>(child)
+}

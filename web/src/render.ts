@@ -2,6 +2,7 @@ import { Extract, Present, type App, type Plugin } from "./app.js"
 import { component, bool, f32, i32, u32, type ReadComponent, type ComponentType } from "./component.js"
 import { Entity, Query, system } from "./system.js"
 import { Transform } from "./native.js"
+import { GlobalTransform } from "./hierarchy.js"
 
 export { Transform }
 
@@ -45,6 +46,7 @@ type Column<T extends ComponentType> = ReadonlyMap<Entity, ReadComponent<T>>
 export interface RenderFrame {
     readonly index: number
     readonly transforms: Column<typeof Transform>
+    readonly globalTransforms: Column<typeof GlobalTransform>
     readonly meshes: Column<typeof Mesh>
     readonly materials: Column<typeof Material>
     readonly visibility: Column<typeof Visibility>
@@ -81,17 +83,19 @@ export function RenderPlugin(): Plugin {
                 system(
                     {
                         transforms: Query(Entity, Transform),
+                        globalTransforms: Query(Entity, GlobalTransform),
                         meshes: Query(Entity, Mesh),
                         materials: Query(Entity, Material),
                         visibility: Query(Entity, Visibility),
                         cameras: Query(Entity, Camera),
                         lights: Query(Entity, Light),
                     },
-                    ({ transforms, meshes, materials, visibility, cameras, lights }) => {
+                    ({ transforms, globalTransforms, meshes, materials, visibility, cameras, lights }) => {
                         output.frame = {
                             index: index++,
                             alive: (entity) => app.world.alive(entity),
                             transforms: new Map(transforms),
+                            globalTransforms: new Map(globalTransforms),
                             meshes: new Map(meshes),
                             materials: new Map(materials),
                             visibility: new Map(visibility),

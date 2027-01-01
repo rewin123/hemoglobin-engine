@@ -1,0 +1,99 @@
+namespace blood
+
+priv fn mod_condition(s: Surface, id: SurfaceExprId, mut m: ModSystem, mut ops: Vec<u8>, depth: u32) fails { Rejected } {
+    let node = s.exprs[id.index()]
+    if depth > 48 { fail parse_gap(node.span.lo, "Condition too deep") }
+    match node.kind {
+        .Unary { op: .Not, operand } => {
+            mod_condition(s, operand, mut m, mut ops, depth + 1)?
+            ops.push(0x45)
+        },
+        .Binary { op, lhs, rhs } => {
+            if op is .And || op is .Or {
+                mod_condition(s, lhs, mut m, mut ops, depth + 1)?
+                mod_condition(s, rhs, mut m, mut ops, depth + 1)?
+                ops.push(if op is .And { 0x71u8 } else { 0x72u8 })
+            } else {
+                let a = mod_expr(s, lhs, mut m, mut ops, false, depth + 1)?
+                let b = mod_expr(s, rhs, mut m, mut ops, a.integer, depth + 1)?
+                if a != b || a.lanes != 1 { fail parse_gap(node.span.lo, "Expected comparable scalar values") }
+                let opcode: u8 = match op {
+                    .Eq => if a.integer { 0x46 } else { 0x5b },
+                    .Ne => if a.integer { 0x47 } else { 0x5c },
+                    .Lt => if a.integer { 0x48 } else { 0x5d },
+                    .Gt => if a.integer { 0x4a } else { 0x5e },
+                    .Le => if a.integer { 0x4c } else { 0x5f },
+                    .Ge => if a.integer { 0x4e } else { 0x60 },
+                    _ => fail parse_gap(node.span.lo, "Expected a comparison"),
+                }
+                ops.push(opcode)
+            }
+        },
+        _ => fail parse_gap(node.span.lo, "Expected a comparison in if"),
+    }
+}
+
+priv fn mod_stmt(s: Surface, id: SurfaceExprId, mut m: ModSystem, mut ops: Vec<u8>, depth: u32) fails { Rejected } {
+    let node = s.exprs[id.index()]
+    if depth > 48 { fail parse_gap(node.span.lo, "Statements too deeply nested") }
+    match node.kind {
+        .Block { stmts, tail } => {
+            for stmt in stmts { mod_stmt(s, stmt, mut m, mut ops, depth + 1)? }
+            if tail is .Some(last) { mod_stmt(s, last, mut m, mut ops, depth + 1)? }
+        },
+        .Lit { spelling: "()" } => {},
+        .Assign { place, value } => {
+            if s.exprs[place.index()].kind is .Path { name } && mod_variable(m, name) is .Some((local, ty)) {
+                if local <= m.columns.len() + m.params.len() { fail parse_gap(node.span.lo, "System parameters are read-only") }
+                let rhs = mod_expr(s, value, mut m, mut ops, ty.integer, depth + 1)?
+                if rhs != ty { fail parse_gap(node.span.lo, "Mismatched local type") }
+                mod_local(mut ops, 0x21, local)
+            } else if s.exprs[place.index()].kind is .Field { base, name } &&
+                      s.exprs[base.index()].kind is .Path { name: root } &&
+                      mod_variable(m, root) is .Some((local, ty)) {
+                let lane = mod_axis(ty, name, node.span.lo)?
+                mod_local(mut ops, 0x20, local)
+                let rhs = mod_expr(s, value, mut m, mut ops, ty.integer, depth + 1)?
+                mod_set_lane(mut ops, ty, lane, rhs, node.span.lo)?
+                mod_local(mut ops, 0x21, local)
+            } else {
+                let p = mod_place(s, place, m, true)?
+                mod_local(mut ops, 0x20, p.ptr)
+                let rhs = mod_expr(s, value, mut m, mut ops, p.ty.integer, depth + 1)?
+                if rhs != p.ty { fail parse_gap(node.span.lo, "Mismatched component type") }
+                mod_store(mut ops, mut m, p)
+                m.writes += 1
+            }
+        },
+        .Let { name, ty, value, body } => {
+            if mod_variable(m, name).is_some() || name == m.query { fail parse_gap(node.span.lo, "Name already defined") }
+            for c in m.columns {
+                if c.binding == name { fail parse_gap(node.span.lo, "Local would shadow a component") }
+            }
+            let hint = if ty is .Some(t) {
+                let .Path { name: key, args } = s.types[t.index()].kind else { fail parse_gap(node.span.lo, "Expected a numeric type") }
+                if !args.is_empty() { fail parse_gap(node.span.lo, "Expected a numeric type") }
+                mod_numeric_type(key, node.span.lo)?
+            } else { ModType {} }
+            let actual = mod_expr(s, value, mut m, mut ops, hint.integer, depth + 1)?
+            if ty.is_some() && actual != hint { fail parse_gap(node.span.lo, "Incorrect local type") }
+            let local = mod_alloc(mut m, actual)
+            mod_local(mut ops, 0x21, local)
+            m.locals.push(ModLocal { name: name.clone(), id: local, ty: actual })
+            mod_stmt(s, body, mut m, mut ops, depth + 1)?
+            let _ = m.locals.try_pop()
+        },
+        .If { cond, then_branch, else_branch } => {
+            mod_condition(s, cond, mut m, mut ops, depth + 1)?
+            ops.push(0x04)
+            ops.push(0x40)
+            mod_stmt(s, then_branch, mut m, mut ops, depth + 1)?
+            if else_branch is .Some(other) {
+                ops.push(0x05)
+                mod_stmt(s, other, mut m, mut ops, depth + 1)?
+            }
+            ops.push(0x0b)
+        },
+        _ => fail parse_gap(node.span.lo, "Expected an assignment, let or if in .each"),
+    }
+}

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101018">
+<title>Hemoglobin Engine • Browser lab</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">
+{
+  "imports": {
+    "hemoglobin-engine": "../../dist/index.js",
+    "hemoglobin-engine/compiler": "../../compiler/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+    <div class="brand"><svg width="26" height="32" viewBox="0 0 26 32" fill="#ff5267" aria-hidden="true"><path d="M13 0C10 5 0 13 0 20a13 12 0 1 0 26 0C26 13 16 5 13 0Z"/><path stroke="white" stroke-width="2.5" fill="none" d="M7 18Q5 26 14 26"/></svg>Hemoglobin <small>ENGINE</small></div>
+    <nav aria-label="Scenes">
+        <button data-scene="birds">Murmuration</button>
+        <button data-scene="voxel">Cloud Quarry</button>
+        <button data-scene="city">Metro Tide</button>
+        <button data-scene="colony">Low Orbit</button>
+    </nav>
+</header>
+<main>
+    <div id="stage">
+        <canvas width="1280" height="720" aria-label="Simulation"></canvas>
+        <div id="loading" role="status">Loading Blood…</div>
+    </div>
+    <div id="bar">
+        <span id="hint"></span>
+        <div class="actions">
+            <button id="edit" aria-expanded="false" aria-controls="editor">‹/› Edit Blood</button>
+            <button id="bench">Benchmark</button>
+            <button id="restart" title="Restart the active simulation">Restart</button>
+            <button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+        </div>
+    </div>
+    <output id="results" hidden></output>
+    <aside id="editor" hidden>
+        <div class="editorbar"><strong>fly.blood</strong><span id="status" role="status">Change 1.0 to 2.0 to double the horizontal speed.</span>
+        <button id="simd">SIMD example</button><button id="reset">Reset code</button><button id="compile">Compile &amp; run</button></div>
+        <textarea aria-label="Blood system" spellcheck="false" autocapitalize="off" autocomplete="off" rows="11"></textarea>
+    </aside>
+</main>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

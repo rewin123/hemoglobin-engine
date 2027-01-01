@@ -1,0 +1,124 @@
+namespace blood
+
+priv fn mod_simd(mut ops: Vec<u8>, sub: u64) {
+    ops.push(0xfd)
+    binfmt.push_uleb128(mut ops, sub)
+}
+
+priv fn mod_memarg(mut ops: Vec<u8>, offset: u64) {
+    ops.push(2) // Packed rows have 4-byte alignment, including Vec3.
+    binfmt.push_uleb128(mut ops, offset)
+}
+
+// load64_zero plus load32_lane reads exactly 12 bytes. Even the final Vec3
+// can sit directly against the end of linear memory.
+priv fn mod_load(mut ops: Vec<u8>, p: ModPlace) {
+    mod_local(mut ops, 0x20, p.ptr)
+    if p.ty.lanes == 1 {
+        ops.push(if p.ty.integer { 0x28u8 } else { 0x2au8 })
+    } else if p.ty.lanes == 4 {
+        mod_simd(mut ops, 0)
+    } else {
+        if p.ty.lanes == 3 { mod_local(mut ops, 0x20, p.ptr) }
+        mod_simd(mut ops, 0x5d)
+    }
+    mod_memarg(mut ops, p.offset)
+    if p.ty.lanes == 3 {
+        mod_simd(mut ops, 0x56)
+        mod_memarg(mut ops, p.offset + 8)
+        ops.push(2)
+    }
+}
+
+// The pointer and RHS are on the stack. A Vec3 needs the same vector twice.
+priv fn mod_store(mut ops: Vec<u8>, mut m: ModSystem, p: ModPlace) {
+    if p.ty.lanes == 1 {
+        ops.push(if p.ty.integer { 0x36u8 } else { 0x38u8 })
+        mod_memarg(mut ops, p.offset)
+    } else if p.ty.lanes == 4 {
+        mod_simd(mut ops, 0x0b)
+        mod_memarg(mut ops, p.offset)
+    } else {
+        let tmp = if p.ty.lanes == 3 { mod_alloc(mut m, p.ty) } else { 0u64 }
+        if p.ty.lanes == 3 { mod_local(mut ops, 0x22, tmp) }
+        mod_simd(mut ops, 0x5b)
+        mod_memarg(mut ops, p.offset)
+        ops.push(0)
+        if p.ty.lanes == 3 {
+            mod_local(mut ops, 0x20, p.ptr)
+            mod_local(mut ops, 0x20, tmp)
+            mod_simd(mut ops, 0x5a)
+            mod_memarg(mut ops, p.offset + 8)
+            ops.push(2)
+        }
+    }
+}
+
+// f32x4 or wrapping i32x4 opcodes. The scalar path stays plain MVP Wasm.
+priv fn mod_arithmetic(mut ops: Vec<u8>, ty: ModType, op: str, at: u32) fails { Rejected } {
+    if ty.lanes > 1 {
+        let code: u64 = match op {
+            "add" => if ty.integer { 0xae } else { 0xe4 },
+            "sub" => if ty.integer { 0xb1 } else { 0xe5 },
+            "mul" => if ty.integer { 0xb5 } else { 0xe6 },
+            "div" if !ty.integer => 0xe7,
+            "min" => if ty.integer { 0xb6 } else { 0xe8 },
+            "max" => if ty.integer { 0xb8 } else { 0xe9 },
+            _ => fail parse_gap(at, "Unsupported vector operation ${op}"),
+        }
+        mod_simd(mut ops, code)
+    } else {
+        let code: u8 = match op {
+            "add" => if ty.integer { 0x6a } else { 0x92 },
+            "sub" => if ty.integer { 0x6b } else { 0x93 },
+            "mul" => if ty.integer { 0x6c } else { 0x94 },
+            "div" if !ty.integer => 0x95,
+            "min" if !ty.integer => 0x96,
+            "max" if !ty.integer => 0x97,
+            _ => fail parse_gap(at, "Unsupported scalar operation ${op}"),
+        }
+        ops.push(code)
+    }
+}
+
+priv fn mod_reduce(mut ops: Vec<u8>, mut m: ModSystem, ty: ModType, op: str, at: u32) -> ModType fails { Rejected } {
+    if ty.lanes == 1 || (ty.integer && op != "dot") { fail parse_gap(at, "Expected a supported vector reduction") }
+    let tmp = mod_alloc(mut m, ty)
+    if op != "dot" {
+        mod_local(mut ops, 0x22, tmp)
+        mod_local(mut ops, 0x20, tmp)
+    }
+    mod_arithmetic(mut ops, ty, "mul", at)?
+    mod_local(mut ops, 0x21, tmp)
+    for i in 0..ty.lanes {
+        mod_local(mut ops, 0x20, tmp)
+        mod_simd(mut ops, if ty.integer { 0x1bu64 } else { 0x1fu64 })
+        ops.push(i.to_u8())
+        if i > 0 { ops.push(if ty.integer { 0x6au8 } else { 0x92u8 }) }
+    }
+    if op == "length" { ops.push(0x91) }
+    ModType { integer: ty.integer }
+}
+
+priv fn mod_rotate_xyz(mut ops: Vec<u8>, local: u64, yzx: bool) {
+    mod_local(mut ops, 0x20, local)
+    mod_local(mut ops, 0x20, local)
+    mod_simd(mut ops, 13)
+    if yzx { ops.append_copy([4,5,6,7, 8,9,10,11, 0,1,2,3, 12,13,14,15]) }
+    else { ops.append_copy([8,9,10,11, 0,1,2,3, 4,5,6,7, 12,13,14,15]) }
+}
+
+priv fn mod_cross(mut ops: Vec<u8>, mut m: ModSystem, ty: ModType, at: u32) fails { Rejected } {
+    if ty.lanes != 3 { fail parse_gap(at, "cross requires three lanes") }
+    let a = mod_alloc(mut m, ty)
+    let b = mod_alloc(mut m, ty)
+    mod_local(mut ops, 0x21, b)
+    mod_local(mut ops, 0x21, a)
+    mod_rotate_xyz(mut ops, a, true)
+    mod_rotate_xyz(mut ops, b, false)
+    mod_arithmetic(mut ops, ty, "mul", at)?
+    mod_rotate_xyz(mut ops, a, false)
+    mod_rotate_xyz(mut ops, b, true)
+    mod_arithmetic(mut ops, ty, "mul", at)?
+    mod_arithmetic(mut ops, ty, "sub", at)?
+}

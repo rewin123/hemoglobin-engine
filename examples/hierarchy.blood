@@ -1,0 +1,21 @@
+namespace hb.hierarchy_example
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, hb.ScheduleError } {
+    let app = hb.App.new()
+    defer hb.App.close(move app)
+    app.add(hb.HierarchyPlugin {})
+    app.add_resource(hb.DeltaTime { seconds: 0.5 })
+    app.add_system(.Update, hb.linear_motion.scheduled())
+
+    let car = app.world.spawn((
+        hb.Transform.from_xyz(10.0, 0.0, 0.0),
+        hb.LinearVelocity { x: 4.0 },
+    ))
+    let lamp = app.world.spawn((
+        hb.Transform.from_xyz(1.0, 0.5, 0.0),
+        hb.ChildOf { parent: car },
+    ))
+    app.update()?
+    let .Some(g) = app.world.get<hb.GlobalTransform>(lamp) else { return }
+    std.sys.Stdio.write_out("lamp x = ${g.translation.x}\n")?
+}

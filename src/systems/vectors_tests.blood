@@ -1,0 +1,77 @@
+namespace hb
+
+test "packed vector widths preserve ABI" {
+    assert std.mem.size_of<Transform>() == 40
+    assert std.mem.size_of<GlobalTransform>() == 48
+    assert std.mem.size_of<Vec2>() == 8 && std.mem.size_of<Vec2i>() == 8
+    assert std.mem.size_of<Vec3>() == 12 && std.mem.size_of<Vec3i>() == 12
+    assert std.mem.size_of<Vec4>() == 16 && std.mem.size_of<Vec4i>() == 16
+}
+
+test "Vec2 and Vec3 zero unused lanes, Vec4 includes w" {
+    let p = Vec2.new(3.0, -4.0)
+    assert p.length_squared() == 25.0 && p.length() == 5.0
+    assert std.simd.f32x4.lane(p.lanes(), 2) == 0.0
+    let q = p.add(Vec2.new(2.0, 1.0)).scale(2.0).sub(p)
+    assert q.x == 7.0 && q.y == -2.0
+    let a = Vec3.new(1.0, 2.0, 3.0)
+    let b = Vec3.new(-2.0, 1.0, 4.0)
+    assert std.simd.f32x4.lane(a.lanes(), 3) == 0.0
+    assert a.dot(b) == 12.0
+    let cross = a.cross(b)
+    assert cross.x == 5.0 && cross.y == -10.0 && cross.z == 5.0
+    assert cross.dot(a) == 0.0 && cross.dot(b) == 0.0
+    let quot = a.mul(b).div(b)
+    assert quot.x == 1.0 && quot.y == 2.0 && quot.z == 3.0
+    let c = Vec4.new(1.0, 2.0, 3.0, -4.0)
+    assert c.length_squared() == 30.0
+    assert c.mul(c).add(c).scale(0.5).w == 6.0
+}
+
+test "integer vectors preserve signs, lane order and wrapping semantics" {
+    let p = Vec2i.new(-3, 4)
+    assert p.dot(p) == 25
+    assert p.mul(p).sub(p) == Vec2i.new(12, 12)
+    assert std.simd.i32x4.lane(p.lanes(), 2) == 0
+    let a = Vec3i.new(1, 2, 3)
+    let b = Vec3i.new(-2, 1, 4)
+    assert a.dot(b) == 12
+    assert a.cross(b) == Vec3i.new(5, -10, 5)
+    assert b.cross(a) == a.cross(b).scale(-1)
+    assert a.add(b) == Vec3i.new(-1, 3, 7)
+    let c = Vec4i.new(1, 2, 3, -4)
+    assert c.dot(c) == 30
+    assert c.mul(c).sub(c).w == 20
+    let max = std.i32.MAX
+    let min = std.i32.MIN
+    let bounds = Vec4i.new(max, min, max, min)
+    assert bounds.scale(2) == Vec4i.new(-2, 0, -2, 0)
+    assert bounds.add(Vec4i.new(1, -1, 1, -1)) == Vec4i.new(min, max, min, max)
+    assert bounds.sub(Vec4i.new(-1, 1, -1, 1)) == Vec4i.new(min, max, min, max)
+    assert Vec2i.new(max, max).dot(Vec2i.new(1, 1)) == -2
+}
+
+test "floating point dot reduces only used lanes in component order" {
+    let neg_zero = std.f32.from_bits(0x8000_0000)
+    let a = Vec2.new(neg_zero, neg_zero)
+    assert a.dot(Vec2.new(1.0, 1.0)).to_bits() == 0x8000_0000
+    let b = Vec3.new(neg_zero, neg_zero, neg_zero)
+    assert b.dot(Vec3.new(1.0, 1.0, 1.0)).to_bits() == 0x8000_0000
+    let c = Vec4.new(neg_zero, neg_zero, neg_zero, neg_zero)
+    assert c.dot(Vec4.new(1.0, 1.0, 1.0, 1.0)).to_bits() == 0x8000_0000
+    assert Vec3.new(16777216.0, 1.0, -16777216.0).dot(Vec3.new(1.0, 1.0, 1.0)) == 0.0
+}
+
+test "a vector component and a Transform field have independent ECS identities" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn((Transform.from_xyz(4.0, 5.0, 6.0), Vec3.new(1.0, 2.0, 3.0), Vec3i.new(3, 4, 5)))
+    Query<(Mut<Vec3>, Transform)> {}.each(mut w) { mut offset, t =>
+        offset = offset.add(t.translation)
+    }
+    let .Some(offset) = w.get<Vec3>(e) else { assert false; return }
+    assert offset.x == 5.0 && offset.y == 7.0 && offset.z == 9.0
+    let .Some(t) = w.get<Transform>(e) else { assert false; return }
+    assert t.translation.x == 4.0
+    assert w.get<Vec3i>(e) == .Some(Vec3i.new(3, 4, 5))
+}

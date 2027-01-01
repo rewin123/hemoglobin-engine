@@ -1,0 +1,12 @@
+@derive(System)
+pub fn emergency(cells: Query<(Mut<Air>, Flow)>, dt: f32) {
+    cells.each { mut a, f =>
+        a.leak = 0.0
+        a.o2 += f.o2
+        a.n2 += f.n2
+        a.co2 += f.co2
+        a.o2 += (21.0 - a.o2) * dt * 1.45
+        a.n2 += (80.0 - a.n2) * dt * 1.45
+        a.co2 *= 1.0 - dt * 1.45
+    }
+}

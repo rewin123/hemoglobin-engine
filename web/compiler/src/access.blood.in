@@ -1,0 +1,77 @@
+namespace blood
+
+@derive(Copy)
+priv struct ModPlace { ptr: u64, offset: u64, ty: ModType }
+
+priv fn mod_wasm_type(ty: ModType) -> u8 {
+    if ty.lanes > 1 { 0x7b } else if ty.integer { 0x7f } else { 0x7d }
+}
+
+priv fn mod_alloc(mut m: ModSystem, ty: ModType) -> u64 {
+    let local = 1 + m.columns.len() + m.params.len() + m.local_types.len()
+    m.local_types.push(mod_wasm_type(ty))
+    local
+}
+
+priv fn mod_variable(m: ModSystem, name: str) -> Option<(u64, ModType)> {
+    for i in 0..m.params.len() {
+        if m.params[i] == name { return .Some((1 + m.columns.len() + i, ModType {})) }
+    }
+    for v in m.locals { if v.name == name { return .Some((v.id, v.ty)) } }
+    .None
+}
+
+// Only complete, contiguous x/y[/z[/w]] records are vectors. Transform has
+// three explicit vector ranges. All address calculations stay compile-time.
+priv fn mod_whole(c: ModSchema) -> bool {
+    if c.fields.len() < 2 || c.fields.len() > 4 { return false }
+    let axes = ["x", "y", "z", "w"]
+    for i in 0..c.fields.len() { if c.fields[i] != axes[i] { return false } }
+    true
+}
+
+priv fn mod_place(s: Surface, id: SurfaceExprId, m: ModSystem, write: bool) -> ModPlace fails { Rejected } {
+    let node = s.exprs[id.index()]
+    let (binding, owner, name) = match node.kind {
+        .Path { name } => (name.clone(), "", ""),
+        .Field { base, name } => match s.exprs[base.index()].kind {
+            .Path { name: root } => (root.clone(), "", name.clone()),
+            .Field { base: inner, name: group } => {
+                let .Path { name: root } = s.exprs[inner.index()].kind else { fail parse_gap(node.span.lo, "Invalid field path") }
+                (root.clone(), group.clone(), name.clone())
+            },
+            _ => fail parse_gap(node.span.lo, "Expected a query binding"),
+        },
+        _ => fail parse_gap(node.span.lo, "Expected a component field"),
+    }
+    for i in 0..m.columns.len() {
+        let c = m.columns[i]
+        if c.binding != binding { continue }
+        if write && !c.write { fail parse_gap(node.span.lo, "Cannot write read-only ${binding}. Use Mut<${c.schema.name}>") }
+        let ptr = i + 1
+        let integer = c.schema.integer
+        if name == "" {
+            if !mod_whole(c.schema) { fail parse_gap(node.span.lo, "Expected a vector or component field") }
+            return ModPlace { ptr, offset: 0, ty: ModType { lanes: c.schema.fields.len(), integer } }
+        }
+        if owner == "" && c.schema.name == "Transform" && !integer && c.schema.fields.len() == 10 {
+            if name == "translation" { return ModPlace { ptr, offset: 0, ty: ModType { lanes: 3 } } }
+            if name == "rotation" { return ModPlace { ptr, offset: 12, ty: ModType { lanes: 4 } } }
+            if name == "scale" { return ModPlace { ptr, offset: 28, ty: ModType { lanes: 3 } } }
+        }
+        let field = if owner == "" { name.clone() }
+            else if c.schema.name == "Transform" && (name == "x" || name == "y" || name == "z" || (name == "w" && owner == "rotation")) {
+                if owner == "translation" { name.clone() }
+                else if owner == "rotation" { "q${name}" }
+                else if owner == "scale" { "s${name}" }
+                else { fail parse_gap(node.span.lo, "Unknown Transform field ${owner}") }
+            } else { fail parse_gap(node.span.lo, "Unsupported nested field") }
+        for j in 0..c.schema.fields.len() {
+            if c.schema.fields[j] == field {
+                return ModPlace { ptr, offset: j * 4, ty: ModType { integer } }
+            }
+        }
+        fail parse_gap(node.span.lo, "Unknown field ${c.schema.name}.${field}")
+    }
+    fail parse_gap(node.span.lo, "Unknown binding ${binding}")
+}

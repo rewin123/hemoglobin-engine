@@ -1,0 +1,236 @@
+namespace blood
+
+// A small, deliberately closed target for the upstream Blood syntax tree.
+// Rows contain either f32 or i32 fields. A schema describes *one*
+// interleaved row; each component has its own base pointer in env.memory.
+@derive(Copy, Eq)
+priv struct ModType { lanes: u64 = 1, integer: bool = false }
+priv struct ModSchema { name: str, fields: Vec<str>, integer: bool = false }
+priv struct ModColumn { schema: ModSchema, write: bool, binding: str = "" }
+priv struct ModLocal { name: str, id: u64, ty: ModType }
+priv struct ModSystem {
+    name: str
+    query: str
+    columns: Vec<ModColumn> = []
+    params: Vec<str> = []
+    locals: Vec<ModLocal> = []
+    local_types: Vec<u8> = []
+    writes: u64 = 0
+}
+
+priv fn mod_name(s: Surface, expr: SurfaceExprId) -> str fails { Rejected } {
+    let node = s.exprs[expr.index()]
+    match node.kind {
+        .Path { name } => name.clone(),
+        .Field { base, name } => {
+            let .Path { name: owner } = s.exprs[base.index()].kind else {
+                fail parse_gap(node.span.lo, "Expected a derive name")
+            }
+            "${owner}.${name}"
+        },
+        _ => fail parse_gap(node.span.lo, "Expected a derive name"),
+    }
+}
+
+priv fn mod_derive(s: Surface, item: SurfaceItem, target: str) fails { Rejected } {
+    let found = false
+    for attr in item.attrs {
+        if attr.path != "derive" { fail parse_gap(attr.span.lo, "Only @derive is supported here") }
+        for arg in attr.args {
+            let name = mod_name(s, arg.value)?
+            if name == target || name == "hb.${target}" {
+                if found { fail parse_gap(attr.span.lo, "Duplicate derive") }
+                found = true
+            } else if name != "Copy" || target != "Component" {
+                fail parse_gap(attr.span.lo, "Unsupported derive ${name}")
+            }
+        }
+    }
+    if !found { fail parse_gap(item.head, "Expected @derive(${target})") }
+}
+
+priv fn mod_f32(s: Surface, id: SurfaceTyId) -> bool {
+    match s.types[id.index()].kind {
+        .Path { name, args } => name == "f32" && args.is_empty(),
+        _ => false,
+    }
+}
+
+priv fn mod_bind_term(s: Surface, id: SurfaceTyId, schemas: Vec<ModSchema>, mut m: ModSystem) fails { Rejected } {
+    let node = s.types[id.index()]
+    let .Path { name, args } = node.kind else { fail parse_gap(node.span.lo, "Expected a component or Mut<T>") }
+    let write = name == "Mut" || name == "hb.Mut"
+    let term = if write {
+        if args.len() != 1 { fail parse_gap(node.span.lo, "Mut needs one component") }
+        args[0]
+    } else { id }
+    let .Path { name: ty, args: generic } = s.types[term.index()].kind else {
+        fail parse_gap(node.span.lo, "Expected a component name")
+    }
+    if !generic.is_empty() { fail parse_gap(node.span.lo, "Generic component types are unsupported") }
+    for schema in schemas {
+        if ty != schema.name && ty != "hb.${schema.name}" { continue }
+        for c in m.columns {
+            if c.schema.name == schema.name { fail parse_gap(node.span.lo, "Duplicate component ${ty}") }
+        }
+        m.columns.push(ModColumn { schema: ModSchema { name: schema.name.clone(), fields: schema.fields.clone(), integer: schema.integer }, write })
+        return
+    }
+    fail parse_gap(node.span.lo, "Unknown component ${ty}")
+}
+
+priv fn mod_signature(s: Surface, item: SurfaceItem, params: Vec<SurfaceParam>,
+                      schemas: Vec<ModSchema>, index: u64, query_count: u64) -> ModSystem fails { Rejected } {
+    let node = s.types[params[index].ty.index()]
+    let .Path { name, args } = node.kind else { fail parse_gap(node.span.lo, "Expected Query<T>") }
+    if !(name == "Query" || name == "SystemQuery" || name == "hb.SystemQuery" || name == "hb.Query") || args.len() != 1 {
+        fail parse_gap(node.span.lo, "Expected Query<T> or Query<(T, U, ...)>")
+    }
+    let m = ModSystem { name: item.name.clone(), query: params[index].name.clone() }
+    let data = args[0]
+    match s.types[data.index()].kind {
+        .Tuple { items } => {
+            for id in items { mod_bind_term(s, id, schemas, mut m)? }
+        },
+        _ => mod_bind_term(s, data, schemas, mut m)?,
+    }
+    if m.columns.is_empty() { fail parse_gap(node.span.lo, "Empty query") }
+    for i in query_count..params.len() { m.params.push(params[i].name.clone()) }
+    if m.params.len() + m.columns.len() >= 1000 { fail parse_gap(node.span.lo, "Too many WASM parameters") }
+    move m
+}
+
+priv fn mod_row_body(s: Surface, id: SurfaceExprId, mut m: ModSystem) -> SurfaceExprId fails { Rejected } {
+    let call = s.exprs[id.index()]
+    let .DotCall { recv, member, type_args, args, .. } = call.kind else {
+        fail parse_gap(call.span.lo, "Expected ${m.query}.each { ... }")
+    }
+    if member != "each" || !type_args.is_empty() || args.len() != 1 || !(args[0].binder is .View) {
+        fail parse_gap(call.span.lo, "Expected one .each closure")
+    }
+    if !(s.exprs[recv.index()].kind is .Path { name } && name == m.query) {
+        fail parse_gap(call.span.lo, "Use the declared query ${m.query}")
+    }
+    let closure = s.exprs[args[0].value.index()]
+    let .Closure { params, ret, body } = closure.kind else { fail parse_gap(closure.span.lo, "Expected a closure") }
+    if params.len() != m.columns.len() || ret.is_some() {
+        fail parse_gap(closure.span.lo, "Use exactly one binding per query component")
+    }
+    for i in 0..params.len() {
+        let p = params[i]
+        if p.ty.is_some() { fail parse_gap(p.span.lo, "Closure types are inferred from the query") }
+        if m.params.contains(p.name) || m.query == p.name { fail parse_gap(p.span.lo, "Binding shadows a parameter") }
+        for j in 0..i {
+            if m.columns[j].binding == p.name { fail parse_gap(p.span.lo, "Duplicate closure binding") }
+        }
+        if m.columns[i].write {
+            if !(p.binder is .Mut) { fail parse_gap(p.span.lo, "Mut<T> needs a mut binding") }
+        } else if !(p.binder is .View) {
+            fail parse_gap(p.span.lo, "A read-only component cannot have a mut binding")
+        }
+        m.columns[i].binding = p.name.clone()
+    }
+    body
+}
+
+// Host schemas are validated ASCII identifiers separated by spaces and LF.
+// Inline @derive(Component) declarations can define additional record types.
+priv fn mod_schemas(s: Surface, host: str) -> Vec<ModSchema> fails { Rejected } {
+    let schemas: Vec<ModSchema> = []
+    for line in host.lines() {
+        if line == "" { continue }
+        let words = line.split(" ")
+        if words.len() < 2 { fail parse_gap(0, "Invalid host schema") }
+        let integer = words[0].starts_with("!")
+        let name = (try std.text.strip_prefix(words[0], "!")).ok() ?? words[0].clone()
+        schemas.push(ModSchema { name: move name, fields: words.slice(1, words.len()), integer })
+    }
+    let declared: Vec<str> = []
+    for item in s.items {
+        let .Struct { fields } = item.kind else { continue }
+        mod_derive(s, item, "Component")?
+        if fields.is_empty() || !item.generics.is_empty() {
+            fail parse_gap(item.head, "Expected a non-empty component struct")
+        }
+        let keys: Vec<str> = []
+        let integer = !mod_f32(s, fields[0].ty)
+        for field in fields {
+            let valid = if integer {
+                s.types[field.ty.index()].kind is .Path { name: "i32", args } && args.is_empty()
+            } else { mod_f32(s, field.ty) }
+            if !valid || field.default.is_some() || !field.attrs.is_empty() {
+                fail parse_gap(field.span.lo, "Use plain f32 or i32 fields of one kind")
+
+            }
+            if keys.contains(field.name) { fail parse_gap(field.span.lo, "Duplicate component field") }
+            keys.push(field.name.clone())
+        }
+        if declared.contains(item.name) { fail parse_gap(item.head, "Duplicate component ${item.name}") }
+        declared.push(item.name.clone())
+        let known = false
+        for schema in schemas {
+            if schema.name != item.name { continue }
+            if schema.integer != integer || schema.fields != keys { fail parse_gap(item.head, "Host schema mismatch for ${item.name}") }
+            known = true
+        }
+        if !known { schemas.push(ModSchema { name: item.name.clone(), fields: move keys, integer }) }
+    }
+    move schemas
+}
+
+priv fn mod_compile(src: str, host: str) -> Vec<u8> fails { Rejected } {
+    let s = parse(src)?
+    let schemas = mod_schemas(s, host)?
+    let function: Option<u64> = .None
+    for i in 0..s.items.len() {
+        if s.items[i].kind is .Struct { continue }
+        if function.is_some() || !(s.items[i].kind is .Fn) {
+            fail parse_gap(s.items[i].head, "Expected one system and optional component declarations")
+        }
+        function = .Some(i)
+    }
+    let .Some(index) = function else { fail parse_gap(0, "Missing @derive(System) function") }
+    let item = s.items[index]
+    mod_derive(s, item, "System")?
+    let .Fn { params, ret, needs_row, fails_row, body, generics } = item.kind else {
+        fail parse_gap(item.head, "Expected a function")
+    }
+    if !generics.is_empty() || ret.is_some() || needs_row.is_some() || !(fails_row is .None) || !item.contracts.is_empty() {
+        fail parse_gap(item.head, "Systems cannot declare type parameters, return types, contracts or effects")
+    }
+    let query_count: u64 = 0
+    let names: Vec<str> = []
+    for i in 0..params.len() {
+        let p = params[i]
+        if !(p.binder is .View) || !p.attrs.is_empty() || p.default.is_some() {
+            fail parse_gap(p.span.lo, "Expected an unqualified parameter")
+        }
+        if names.contains(p.name) { fail parse_gap(p.span.lo, "Duplicate parameter") }
+        names.push(p.name.clone())
+        if mod_f32(s, p.ty) { continue }
+        if i != query_count { fail parse_gap(p.span.lo, "Query arguments must precede f32 parameters") }
+        query_count += 1
+    }
+    if query_count == 0 { fail parse_gap(item.head, "Expected a Query parameter") }
+    let outer = s.exprs[body.index()]
+    let .Block { stmts, tail } = outer.kind else { fail parse_gap(outer.span.lo, "Expected a system body") }
+    let calls = stmts.clone()
+    if tail is .Some(last) { calls.push(last) }
+    if calls.len() != query_count {
+        fail parse_gap(outer.span.lo, "Use one .each loop per Query, in argument order")
+    }
+
+    // Each loop has its own membership and count. Never zip unrelated query
+    // results. A bundle starts with FE and length-prefixed complete modules.
+    let bundle: Vec<u8> = [254]
+    for i in 0..query_count {
+        let m = mod_signature(s, item, params, schemas, i, query_count)?
+        let each = mod_row_body(s, calls[i], mut m)?
+        let wasm = mod_module(s, each, move m)?
+        if query_count == 1 { return move wasm }
+        bundle.push_u32_le(wasm.len().to_u32())
+        bundle.append_copy(wasm)
+        if bundle.len() > 524288 { fail parse_gap(item.head, "Query bundle exceeds 512 KiB") }
+    }
+    move bundle
+}

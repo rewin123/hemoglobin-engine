@@ -1,0 +1,64 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "blood": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+  "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "bevy_ecs": "0.20.1",
+  "hemoglobin": {
+    "samples": [
+      {
+        "seconds": 5.7842,
+        "cache_bytes": 16093184
+      },
+      {
+        "seconds": 0.8341,
+        "cache_bytes": 16166912
+      },
+      {
+        "seconds": 0.6997,
+        "cache_bytes": 16244736
+      },
+      {
+        "seconds": 1.2563,
+        "cache_bytes": 16330752
+      },
+      {
+        "seconds": 0.9223,
+        "cache_bytes": 16408576
+      },
+      {
+        "seconds": 1.352,
+        "cache_bytes": 16486400
+      }
+    ],
+    "edit_median": 0.9223
+  },
+  "bevy": {
+    "samples": [
+      {
+        "seconds": 54.0238,
+        "cache_bytes": 331837440
+      },
+      {
+        "seconds": 1.3565,
+        "cache_bytes": 331747328
+      },
+      {
+        "seconds": 0.8023,
+        "cache_bytes": 331747328
+      },
+      {
+        "seconds": 0.8043,
+        "cache_bytes": 331747328
+      },
+      {
+        "seconds": 1.2769,
+        "cache_bytes": 331747328
+      },
+      {
+        "seconds": 0.7327,
+        "cache_bytes": 331747328
+      }
+    ],
+    "edit_median": 0.8043
+  }
+}

@@ -1,0 +1,62 @@
+namespace blood
+
+priv fn mod_numeric_type(key: str, at: u32) -> ModType fails { Rejected } {
+    let lanes: u64 = match key {
+        "f32" | "i32" => 1,
+        "Vec2" | "Vec2i" | "hb.Vec2" | "hb.Vec2i" => 2,
+        "Vec3" | "Vec3i" | "hb.Vec3" | "hb.Vec3i" => 3,
+        "Vec4" | "Vec4i" | "hb.Vec4" | "hb.Vec4i" => 4,
+        _ => fail parse_gap(at, "Unknown numeric type ${key}"),
+    }
+    ModType { lanes, integer: key == "i32" || key.ends_with("i") }
+}
+
+priv fn mod_axis(ty: ModType, name: str, at: u32) -> u8 fails { Rejected } {
+    let lane: u8 = match name {
+        "x" => 0, "y" => 1, "z" => 2, "w" => 3,
+        _ => fail parse_gap(at, "Expected x, y, z or w"),
+    }
+    if ty.lanes == 1 || lane.to_u64() >= ty.lanes { fail parse_gap(at, "No lane ${name} on this value") }
+    lane
+}
+
+priv fn mod_set_lane(mut ops: Vec<u8>, ty: ModType, lane: u8, value: ModType, at: u32) fails { Rejected } {
+    if value.lanes != 1 || ty.integer != value.integer { fail parse_gap(at, "Expected a matching scalar") }
+    mod_simd(mut ops, if ty.integer { 0x1cu64 } else { 0x20u64 })
+    ops.push(lane)
+}
+
+priv fn mod_vector(s: Surface, id: SurfaceExprId, head: SurfaceExprId, mut m: ModSystem,
+                   mut ops: Vec<u8>, depth: u32) -> ModType fails { Rejected } {
+    let node = s.exprs[id.index()]
+    let at = node.span.lo
+    let key = mod_name(s, head)?
+    let ty = mod_numeric_type(key, at)?
+    if ty.lanes < 2 { fail parse_gap(at, "Expected a vector constructor") }
+    // Start with zeroes so skipped fields of Vec3 { x } really default to 0.
+    mod_simd(mut ops, 12)
+    for _ in 0..16 { ops.push(0) }
+    match node.kind {
+        .DotCall { args, type_args, .. } => {
+            if !type_args.is_empty() || args.len() != ty.lanes { fail parse_gap(at, "Expected one scalar per vector lane") }
+            for i in 0..args.len() {
+                if !(args[i].binder is .View) { fail parse_gap(at, "Expected a scalar argument") }
+                let value = mod_expr(s, args[i].value, mut m, mut ops, ty.integer, depth + 1)?
+                mod_set_lane(mut ops, ty, i.to_u8(), value, at)?
+            }
+        },
+        .Construct { fields, update, .. } => {
+            if update.is_some() { fail parse_gap(at, "Vector update syntax is unsupported") }
+            let seen: Vec<u8> = []
+            for field in fields {
+                let lane = mod_axis(ty, field.name, at)?
+                if seen.contains(lane) { fail parse_gap(at, "Duplicate vector field") }
+                seen.push(lane)
+                let value = mod_expr(s, field.value, mut m, mut ops, ty.integer, depth + 1)?
+                mod_set_lane(mut ops, ty, lane, value, at)?
+            }
+        },
+        _ => fail parse_gap(at, "Expected a vector constructor"),
+    }
+    ty
+}

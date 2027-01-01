@@ -1,15 +1,20 @@
+import { ChildOf, Children, Relations, isRelation, target } from "./relations.js"
 import { nativeId, validateNative } from "./native.js"
 import { asRow, decode, encode, layout, type ReadComponent, type ComponentType, type Bundle, type ComponentValue } from "./component.js"
 import { Storage, load, type WasmSource } from "./wasm.js"
 import {
-    Commands, definition, entity, identity, Frame,
+    Commands, definition, entity, identity, Frame, insertRows,
     type CommandBuffer, type Input, type Batch, type Entity, type Query, type System,
 } from "./system.js"
 import { runSchedule } from "./schedule.js"
 import { snapshot, type ResourceData, type ResourceType, type ResourceValue } from "./resource.js"
 import { WorkerPool } from "./pool.js"
 
-export { LinearVelocity, LinearVelocity as LinearVolcity, LinearRotation, type Vec3, type Quat } from "./native.js"
+export { LinearVelocity, LinearVelocity as LinearVolcity, LinearRotation, type Quat } from "./native.js"
+export { Vec2, Vec2i, Vec3, Vec3i, Vec4, Vec4i } from "./vectors.js"
+export { BloodGroup, bloodSystem, type BloodProgram } from "./blood.js"
+export { ChildOf, ChildOf as Parent, Children } from "./relations.js"
+export { GlobalTransform, HierarchyPlugin, propagateTransforms, transformPoint } from "./hierarchy.js"
 export { DeltaTime, linearMotion } from "./motion.js"
 export { resource, Res, ResMut, type Resource, type ResourceType, type ResourceData, type ResourceValue } from "./resource.js"
 export { component, bundle, i32, u32, i64, u64, f32, f64, bool } from "./component.js"
@@ -32,6 +37,8 @@ export {
 } from "./render.js"
 
 function prepareOne({ component, fields }: ComponentValue) {
+    if (component === ChildOf) return { parent: target(fields) }
+    if (component === Children) throw new TypeError("Children is maintained by the world")
     if (nativeId(component) < 0) return { component, data: encode(component, [fields], 1) }
     const data = { ...fields }
     validateNative(component, data)
@@ -51,6 +58,7 @@ export class World {
     #baseline = 0n
     #seen = new WeakMap<object, bigint>()
     readonly #workers = new WorkerPool()
+    readonly #relations = new Relations(e => this.alive(e))
 
     constructor(module: WebAssembly.Module) {
         this.#storage = new Storage(module)
@@ -71,6 +79,7 @@ export class World {
         this.#idle().close()
         this.#workers.close()
         this.#resources.clear()
+        this.#relations.clear()
         this.#storage = undefined
         this.#entities = []
     }
@@ -107,20 +116,34 @@ export class World {
         return !!e && this.#entities[e.index] === e
     }
 
+    parent(child: Entity) { return this.#relations.parent(child) }
+    children(parent: Entity) { return this.#relations.children(parent) }
+    setParent(child: Entity, parent: Entity) {
+        return this.#relations.setParent(this.#idle(), child, parent)
+    }
+    removeParent(child: Entity) {
+        return this.#relations.remove(this.#idle(), child, ChildOf)
+    }
+
     spawn(...items: Bundle[]): Entity {
         return this.#spawn(this.#idle(), prepare(items))
     }
 
     #spawn(storage: Storage, components: ReturnType<typeof prepare>): Entity {
         const slot = storage.spawn()
+        let parent: Entity | undefined
         try {
-            for (const { component, data } of components) storage.insert(component, slot, data)
+            for (const item of components) {
+                if (item.parent) parent = item.parent
+                else storage.insert(item.component, slot, item.data)
+            }
         } catch (error) {
             storage.despawn(slot)
             throw error
         }
         const token = Object.freeze({ index: slot, [identity]: true as const })
         this.#entities[slot] = token
+        if (parent) this.#relations.setParent(storage, token, parent)
         return token
     }
 
@@ -130,6 +153,7 @@ export class World {
 
     #despawn(storage: Storage, e: Entity): boolean {
         if (!this.alive(e) || !storage.despawn(e.index)) return false
+        this.#relations.despawned(storage, e)
         this.#entities[e.index] = undefined
         return true
     }
@@ -137,8 +161,9 @@ export class World {
     insert(e: Entity, value: ComponentValue): boolean {
         const storage = this.#idle()
         if (!this.alive(e)) return false
-        const { component, data } = prepareOne(value)
-        storage.insert(component, e.index, data)
+        const item = prepareOne(value)
+        if (item.parent) return this.#relations.setParent(storage, e, item.parent)
+        storage.insert(item.component, e.index, item.data)
         return true
     }
 
@@ -156,7 +181,7 @@ export class World {
     remove<C extends ComponentType>(e: Entity, type: C): ReadComponent<C> | undefined {
         const storage = this.#idle()
         const old = this.get(e, type)
-        if (old && storage.remove(e.index, type)) return old
+        if (old && this.#relations.remove(storage, e, type)) return old
         return undefined
     }
 
@@ -244,16 +269,20 @@ export class World {
                 const prepared = prepare(items)
                 frame.enqueue(() => {
                     if (!this.alive(e)) return
-                    for (const { component, data } of prepared) storage.insert(component, e.index, data)
+                    for (const item of prepared) {
+                        if (item.parent) this.#relations.setParent(storage, e, item.parent)
+                        else storage.insert(item.component, e.index, item.data)
+                    }
                 })
             },
             remove: (e, type) => {
                 layout(type)
-                frame.enqueue(() => {
-                    if (this.alive(e)) storage.remove(e.index, type)
-                })
+                frame.enqueue(() => this.#relations.remove(storage, e, type))
             },
             despawn: e => frame.enqueue(() => this.#despawn(storage, e)),
+            setParent: (child, parent) => frame.enqueue(() => this.#relations.setParent(storage, child, parent)),
+            removeParent: child => frame.enqueue(() => this.#relations.remove(storage, child, ChildOf)),
+            [insertRows]: (type, rows) => frame.changes.set(type, rows),
         }
     }
 
@@ -269,6 +298,7 @@ export class World {
         }
         const storage = this.#open()
         const edits = Array.from(frame.changes, ([type, rows]) => {
+            if (isRelation(type)) throw new TypeError("Relationship columns are read-only")
             if (nativeId(type) >= 0) {
                 for (const data of rows.values()) validateNative(type, data)
                 return () => storage.publish(type, rows)

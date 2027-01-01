@@ -1,0 +1,57 @@
+namespace hb
+
+test "ChildOf and Children remain reciprocal through cycles, reparenting and despawn" {
+    let w = World.new()
+    defer World.close(move w)
+    let root = w.spawn_empty()
+    let a = w.spawn(ChildOf { parent: root })
+    let b = w.spawn(Parent { entity: root })
+    let leaf = w.spawn(ChildOf { parent: a })
+    assert w.set_parent(a, root)
+    assert w.children(root) == [a, b]
+    assert !w.set_parent(a, a)
+    assert !w.insert(root, ChildOf { parent: leaf })
+    assert !w.set_parent(a, leaf)
+    assert w.parent(a) == .Some(root)
+    assert w.parent(root).is_none()
+    assert w.children(a) == [leaf]
+    assert w.insert(a, ChildOf { parent: b })
+    assert w.children(root) == [b]
+    assert w.children(b) == [a]
+    assert w.despawn(b)
+    assert w.alive(a) && w.parent(a).is_none()
+    assert w.parent(leaf) == .Some(a)
+    assert w.get<Children>(root).is_none()
+    let new_root = w.spawn_empty()
+    assert !w.set_parent(a, b) && !w.set_parent(b, a)
+    assert w.children(new_root).is_empty()
+    assert w.remove<ChildOf>(leaf).is_some()
+    assert w.children(a).is_empty()
+    assert !w.remove_parent(leaf)
+}
+
+test "deferred relationships respect order, stale handles and immutable queries" {
+    let w = World.new()
+    defer World.close(move w)
+    let root = w.spawn_empty()
+    let other = w.spawn_empty()
+    let child = w.spawn_empty()
+    w.run_commands { _, mut commands =>
+        commands.set_parent(child, other)
+        commands.remove_parent(child)
+        commands.insert(child, ChildOf { parent: root })
+        commands.despawn(other)
+        commands.set_parent(child, other)
+    }
+    let count: u64 = 0
+    Query<ChildOf> {}.each(w) { edge =>
+        count += 1
+        assert edge.parent == root
+    }
+    assert count == 1
+    Query<Mut<ChildOf>> {}.each(mut w) { mut edge => edge.parent = child }
+    Query<(Mut<Children>, ChildOf)> {}.each(mut w) { mut list, edge => list.entities.clear() }
+    assert w.remove<Children>(root).is_none()
+    assert w.parent(child) == .Some(root)
+    assert w.children(root) == [child]
+}

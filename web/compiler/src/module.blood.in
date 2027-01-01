@@ -1,0 +1,98 @@
+namespace blood
+
+// WebAssembly v1 binary encoder. No generated strings, linker, JS callbacks,
+// table, entry point or imported functions. The only import is env.memory.
+priv fn mod_local(mut dst: Vec<u8>, opcode: u8, index: u64) {
+    dst.push(opcode)
+    binfmt.push_uleb128(mut dst, index)
+}
+
+priv fn mod_section(mut module: Vec<u8>, id: u8, payload: Vec<u8>) {
+    module.push(id)
+    binfmt.push_uleb128(mut module, payload.len())
+    module.append_copy(payload)
+}
+
+// hb.system is compiler-owned metadata. Only parsed names and validated host
+// identifiers are written here. Its order is the ABI of the run export.
+priv fn mod_manifest(m: ModSystem) -> Vec<u8> {
+    let out: Vec<u8> = [9]
+    out.push_str("hb.system")
+    out.push_str(m.name)
+    out.push(10)
+    for p in m.params { out.push_str(p); out.push(32) }
+    for c in m.columns {
+        out.push(10)
+        out.push(if c.write { 43u8 } else { 45u8 })
+        if c.schema.integer { out.push(33) }
+        out.push_str(c.schema.name)
+        for field in c.schema.fields { out.push(32); out.push_str(field) }
+    }
+    move out
+}
+
+priv fn mod_module(s: Surface, each: SurfaceExprId, move m: ModSystem) -> Vec<u8> fails { Rejected } {
+    let module: Vec<u8> = [0, 97, 115, 109, 1, 0, 0, 0]
+    let sig: Vec<u8> = [1, 0x60]
+    binfmt.push_uleb128(mut sig, 1 + m.columns.len() + m.params.len())
+    sig.push(0x7f)
+    for _ in m.columns { sig.push(0x7f) }
+    for _ in m.params { sig.push(0x7d) }
+    sig.push(0)
+    mod_section(mut module, 1, sig)
+    let imports: Vec<u8> = [1, 3, 101, 110, 118, 6, 109, 101, 109, 111, 114, 121, 2, 0, 0]
+    mod_section(mut module, 2, imports)
+    mod_section(mut module, 3, [1, 0])
+    mod_section(mut module, 7, [1, 3, 114, 117, 110, 0, 0])
+
+    // if count == 0 return; loop { row; advance pointers; if --count != 0 repeat }
+    let ops: Vec<u8> = [0x20, 0, 0x45, 0x04, 0x40, 0x0f, 0x0b, 0x03, 0x40]
+    mod_stmt(s, each, mut m, mut ops, 0)?
+    if m.writes == 0 { fail parse_gap(s.exprs[each.index()].span.lo, "The loop has no component writes") }
+    for i in 0..m.columns.len() {
+        mod_local(mut ops, 0x20, i + 1)
+        ops.push(0x41)
+        binfmt.push_sleb128(mut ops, (m.columns[i].schema.fields.len() * 4).to_i64())
+        ops.push(0x6a)
+        mod_local(mut ops, 0x21, i + 1)
+    }
+    ops.append_copy([0x20, 0, 0x41, 1, 0x6b, 0x22, 0, 0x0d, 0, 0x0b, 0x0b])
+    let body: Vec<u8> = []
+    binfmt.push_uleb128(mut body, m.local_types.len())
+    for ty in m.local_types { body.push(1); body.push(ty) }
+    body.append_copy(ops)
+    let code: Vec<u8> = [1]
+    binfmt.push_uleb128(mut code, body.len())
+    code.append_copy(body)
+    mod_section(mut module, 10, code)
+    mod_section(mut module, 0, mod_manifest(m))
+    move module
+}
+
+// Errors are returned as FF, byte offset (u32 little endian), UTF-8 message.
+// Successful calls return an ordinary .wasm byte stream, including its manifest.
+@export("hb_compile")
+pub fn browser_compile(raw: [u8], schema: [u8], mut output: [u8]) -> u32 {
+    if raw.len() > 16384 || schema.len() > 65536 { return 0 }
+    let src = std.text.from_utf8_slice(raw) ?? return 0u32
+    let host = std.text.from_utf8_slice(schema) ?? return 0u32
+    let data = try { mod_compile(src, host)? } catch {
+        Rejected { diags } => {
+            let error: Vec<u8> = [255]
+            if !diags.is_empty() {
+                let d = diags[0]
+                error.push_u32_le(parse_offset(d))
+                if !d.args.is_empty() && d.args[0] is .Word { text } {
+                    error.push_str(text)
+                } else { error.push_str("Invalid Blood syntax") }
+            } else {
+                error.push_u32_le(0)
+                error.push_str("Invalid system")
+            }
+            move error
+        }
+    }
+    if data.len() > output.len() { return 0 }
+    for i in 0..data.len() { output[i] = data[i] }
+    data.len().to_u32()
+}

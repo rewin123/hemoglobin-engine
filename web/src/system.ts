@@ -1,3 +1,4 @@
+import { isRelation } from "./relations.js"
 import { isResourceAccess, type ResourceAccess, type ResourceData, type ResourceType } from "./resource.js"
 import type { NativeColumn } from "./native.js"
 import type { Storage } from "./wasm.js"
@@ -16,6 +17,7 @@ type Item<T> = T extends typeof entity ? Entity :
 
 export function mut<C extends ComponentType>(type: C): Write<C> {
     layout(type)
+    if (isRelation(type)) throw new TypeError("Use setParent or removeParent to edit relationships")
     return Object.freeze({ write: type })
 }
 
@@ -116,11 +118,16 @@ export const Query = query
 type Row<T extends readonly Term[]> = { [K in keyof T]: Item<T[K]> }
 export type Rows<Q extends Query> = Iterable<Row<Q["terms"]>>
 export const Commands = Symbol("commands")
+/** Internal bulk output for exclusive engine systems. */
+export const insertRows = Symbol("insertRows")
 export interface CommandBuffer {
     spawn(...items: Bundle[]): void
     insert(entity: Entity, ...items: Bundle[]): void
     remove(entity: Entity, type: ComponentType): void
     despawn(entity: Entity): void
+    setParent(child: Entity, parent: Entity): void
+    removeParent(child: Entity): void
+    [insertRows](type: ComponentType, rows: Map<number, Data>): void
 }
 type Param = Query | ResourceAccess | typeof Commands
 type Bound<P extends Param> = P extends Query ? Rows<P> :

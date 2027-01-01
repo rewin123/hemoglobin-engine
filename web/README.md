@@ -4,6 +4,68 @@
 в WebAssembly. Системы на TS и JS можно запускать по одной, через `Schedule` или `App`. Чтобы
 добавить новый компонент, достаточно изменить код игры.
 
+## Редактор Blood в браузере
+
+[Открыть исходники демо](examples/showcase/) · [Справочник компилятора](compiler/README.md) · [Векторы](../docs/vectors-ts.md) · [Иерархии](../docs/showcase/hierarchy.md)
+
+Для статического сайта достаточно готовых каталогов `dist/`, `compiler/`
+и `examples/showcase/`. Откройте `examples/showcase/index.html` по HTTP.
+Для своего CDN разместите каталоги на нём и укажите в import map абсолютные
+URL своих файлов. Сервер должен разрешать CORS для домена игры и отдавать
+модули JS и MJS как `text/javascript`, WASM как `application/wasm`.
+Оба WASM-файла загружаются относительно импортирующего модуля.
+
+Так выглядит минимальный HTML в корне статического пакета.
+
+```html
+<script type="importmap">
+{
+  "imports": {
+    "hemoglobin-engine": "./dist/index.js",
+    "hemoglobin-engine/compiler": "./compiler/index.js"
+  }
+}
+</script>
+<script type="module">
+import { createWorld, Transform, LinearVelocity, bloodSystem } from "hemoglobin-engine"
+import { loadCompiler } from "hemoglobin-engine/compiler"
+
+const cc = await loadCompiler()
+const fly = cc.compile(`
+@derive(System)
+pub fn fly(birds: Query<(Mut<Transform>, LinearVelocity)>, dt: f32) {
+    birds.each { mut p, v => p.translation += v * dt }
+}`)
+
+const world = await createWorld()
+const bird = world.spawn(Transform(), LinearVelocity({ x: 2 }))
+world.runSystem(bloodSystem(fly, { Transform, LinearVelocity }, () => [0.5]))
+console.log(world.get(bird, Transform).x) // 1
+world.close()
+</script>
+```
+
+`bloodSystem` также принимает результат `cc.compileQueries(source)` для
+нескольких запросов. Обычный мир выбирает совпавшие сущности для каждого
+цикла, копирует их в отдельную память и принимает назад изменяемые
+колонки. Доступы видны `Schedule`. Пример нескольких запросов с разными
+наборами сущностей есть [в тесте](test/blood.test.mjs).
+
+Для фиксированного набора строк используйте `new BloodGroup(count, fly)`.
+Заполните колонки через `group.data("Transform")` и
+`group.data("LinearVelocity")`. Числовые значения хранятся подряд по строкам,
+начальное содержимое нулевое. Кватернион и масштаб заполняйте явно.
+`group.step(dt)` работает прямо с этими колонками в памяти WASM.
+`group.replace(cc.compile(nextSource))` проверяет сигнатуру и меняет
+реализацию с сохранением массивов. После завершения вызовите `group.close()`.
+
+Включить автоматическое вычисление мировых матриц можно через
+`app.add(HierarchyPlugin)`. Создайте потомка с `ChildOf(parent)` и его
+локальным `Transform`. В `PostUpdate` появится `GlobalTransform`.
+Из каталога web запустите `node examples/hierarchy.ts` в Node.js с поддержкой TS.
+Для упаковки демо в автономный HTML после сборки выполните
+`node tools/offline.mjs /tmp/Hemoglobin-Showcase.html`.
+
 ## Запуск готового пакета
 
 Установи локальный архив в проект с ES-модулями. У пакета нет зависимостей
@@ -11,7 +73,7 @@
 TypeScript. Декораторы, плагины компилятора и отдельный сборщик не нужны.
 
 ```sh
-npm install ./hemoglobin-engine-0.8.0.tgz
+npm install ./hemoglobin-engine-0.9.0.tgz
 ```
 
 ```ts
