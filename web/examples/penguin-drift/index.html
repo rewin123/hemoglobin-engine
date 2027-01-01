@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+        <meta name="theme-color" content="#44b8ef" />
+        <title>Penguin Drift · Hemoglobin</title>
+        <link rel="icon" href="data:," />
+        <link rel="stylesheet" href="style.css" />
+        <script type="importmap">
+            { "imports": { "three": "../../node_modules/three/build/three.module.js" } }
+        </script>
+    </head>
+    <body data-state="menu">
+        <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+                <symbol id="cup" viewBox="0 0 32 32">
+                    <g stroke="#c46609" stroke-linejoin="round" stroke-width="1.8" fill="#ffbc0a">
+                        <path fill="none" stroke-width="3" d="M9 7H3Q2 17 12 17M23 7h6q1 10-9 10" />
+                        <path d="M14 17h4v8h-4zM8 4h16l-1 9q-1 7-7 7t-7-7zM11 24h10l2 4H9z" />
+                    </g>
+                    <path fill="#fff5a9" d="M16 6l1.6 3.2 3.5.5-2.6 2.5.6 3.5-3.1-1.6-3.2 1.6.7-3.5-2.6-2.5 3.5-.5z" />
+                </symbol>
+                <symbol id="play" viewBox="0 0 32 32"><path d="M7 5q0-4 4-2l18 11q2 2 0 4L11 29q-4 2-4-2Z" /></symbol>
+                <symbol id="sound" viewBox="0 0 32 32">
+                    <path d="M3 11h6l7-6q2-1 2 1v20q0 2-2 1l-7-6H3Z" />
+                    <g stroke="currentColor" stroke-width="3.3" stroke-linecap="round" fill="none">
+                        <path class="waves" d="M22 11q4 5 0 10M26 6q8 10 0 20" />
+                        <path class="mute" d="M22 12l7 8m-7 0 7-8" />
+                    </g>
+                </symbol>
+                <symbol id="stop" viewBox="0 0 32 32">
+                    <rect x="6" y="5" width="7" height="22" rx="2" />
+                    <rect x="19" y="5" width="7" height="22" rx="2" />
+                </symbol>
+                <symbol id="jump" viewBox="0 0 32 32">
+                    <path
+                        stroke="currentColor"
+                        stroke-width="5"
+                        fill="none"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M6 17 16 6l10 11M16 7v20"
+                    />
+                </symbol>
+                <symbol id="bird" viewBox="0 0 32 32">
+                    <path d="M2 19C2 8 8 2 16 2s14 6 14 17q0 11-14 11T2 19Z" />
+                    <path fill="#fff" d="M16 13C10 6 5 13 5 20s22 10 22 0c0-7-5-14-11-7Z" />
+                    <circle cx="10.5" cy="17" r="2" />
+                    <circle cx="21.5" cy="17" r="2" />
+                    <path fill="#ffa000" d="M11 20q5-5 10 0l-5 4z" />
+                </symbol>
+            </defs>
+        </svg>
+        <canvas aria-label="Снежный спуск к океану"></canvas>
+        <header>
+            <div id="best" class="chip">
+                <svg><use href="#cup" /></svg><span>Рекорд</span><b>0</b>
+            </div>
+            <div id="count" class="chip">
+                <svg><use href="#bird" /></svg><b>1</b>
+            </div>
+            <div id="progress">
+                <div></div>
+                <i></i>
+            </div>
+            <nav>
+                <button id="audio" aria-label="Выключить звук">
+                    <svg><use href="#sound" /></svg>
+                </button>
+                <button id="help" aria-label="Как играть">?</button>
+                <button id="pause" aria-label="Пауза">
+                    <svg><use href="#stop" /></svg>
+                </button>
+            </nav>
+        </header>
+        <h1><img src="logo.svg" alt="Penguin Drift" /></h1>
+        <div id="launch">
+            <button id="start" class="gold" disabled>
+                <svg><use href="#play" /></svg><span>Загрузка</span>
+            </button>
+            <div class="hint">
+                <span class="desktop"><kbd>←</kbd><kbd>→</kbd> Поворот <kbd>Пробел</kbd> Прыжок</span
+                ><span class="touch">Веди пальцем, чтобы рулить</span>
+            </div>
+        </div>
+        <div id="bonus" aria-live="polite"></div>
+        <button id="leap" aria-label="Прыжок">
+            <svg><use href="#jump" /></svg>
+        </button>
+        <div id="overlay" hidden>
+            <section role="dialog" aria-modal="true" aria-labelledby="heading">
+                <h2 id="heading"></h2>
+                <div id="info">
+                    <p>Доведи как можно больше пингвинов до океана!</p>
+                    <p>
+                        <strong>Собирай</strong> группы с зелёным плюсом. Разбивай снежные стены и перепрыгивай красные
+                        ограждения, чтобы не потерять друзей.
+                    </p>
+                    <p class="desktop">Рули стрелками, A и D или мышью. Пробел — прыжок. Esc — пауза.</p>
+                    <p class="touch">Рули пальцем. Для прыжка нажми кнопку со стрелкой.</p>
+                </div>
+                <div id="results">
+                    <div>
+                        <svg><use href="#bird" /></svg><b>1</b>
+                    </div>
+                    <p></p>
+                </div>
+                <button class="gold" id="resume">
+                    <svg><use href="#play" /></svg><span></span>
+                </button>
+                <button id="again">Заново</button>
+                <button id="home">В меню</button>
+            </section>
+        </div>
+        <p id="error" hidden></p>
+        <script type="module" src="main.js"></script>
+    </body>
+</html>
