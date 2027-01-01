@@ -1,4 +1,5 @@
-import { decode, layout, type ComponentType, type ComponentData, type Data } from "./component.js"
+import { isResourceAccess, type ResourceAccess, type ResourceData, type ResourceType } from "./resource.js"
+import { decode, layout, type ComponentType, type ComponentData, type Data, type Bundle } from "./component.js"
 
 export const entity = Symbol("entity")
 export const Entity: typeof entity = entity
@@ -112,14 +113,26 @@ export const Query = query
 
 type Row<T extends readonly Term[]> = { [K in keyof T]: Item<T[K]> }
 export type Rows<Q extends Query> = Iterable<Row<Q["terms"]>>
-type Arguments<Q extends readonly Query[]> = { [K in keyof Q]: Rows<Q[K]> }
+export const Commands = Symbol("commands")
+export interface CommandBuffer {
+    spawn(...items: Bundle[]): void
+    insert(entity: Entity, ...items: Bundle[]): void
+    remove(entity: Entity, type: ComponentType): void
+    despawn(entity: Entity): void
+}
+type Param = Query | ResourceAccess | typeof Commands
+type Bound<P extends Param> = P extends Query ? Rows<P> :
+    P extends ResourceAccess<infer T, infer W>
+        ? W extends true ? ResourceData<T> : Readonly<ResourceData<T>>
+        : CommandBuffer
+type Arguments<Q extends readonly Param[]> = { [K in keyof Q]: Bound<Q[K]> }
 
 export const definition = Symbol("system")
-type Callback<R> = (...rows: Iterable<unknown[]>[]) => R
+type Callback<R> = (...args: unknown[]) => R
 export type Remote = { readonly url: string; readonly name: string }
 interface Definition<R> {
     readonly id: object
-    readonly queries: readonly Query[]
+    readonly params: readonly Param[]
     readonly names?: readonly string[]
     readonly run: Callback<R>
     readonly predecessors: readonly object[]
@@ -144,9 +157,10 @@ function configure<R>(spec: Definition<R>): System<R> {
         before: (other: System) => configure({
             ...spec, successors: Object.freeze([...spec.successors, other[definition].id]),
         }),
-        inWorker: (url: string | URL, name: string) => configure({
-            ...spec, remote: Object.freeze({ url: new URL(url).href, name }),
-        }),
+        inWorker: (url: string | URL, name: string) => {
+            if (spec.params.includes(Commands)) throw new TypeError("Commands require the owning thread")
+            return configure({ ...spec, remote: Object.freeze({ url: new URL(url).href, name }) })
+        },
     })
 }
 
@@ -156,12 +170,16 @@ function isQuery(value: unknown): value is Query {
     return Array.isArray(q.terms) && Array.isArray(q.required) && Array.isArray(q.excluded) && Array.isArray(q.changes)
 }
 
-/** Bind each named query to an iterable with its own inferred row type. */
-export function system<const Q extends Record<string, Query>, R>(
-    queries: Q, run: (rows: { readonly [K in keyof Q]: Rows<Q[K]> }) => R,
+function isParam(value: unknown): value is Param {
+    return value === Commands || isQuery(value) || isResourceAccess(value)
+}
+
+/** Bind named queries, resources and commands in one typed argument. */
+export function system<const Q extends Record<string, Param>, R>(
+    queries: Q, run: (rows: { readonly [K in keyof Q]: Bound<Q[K]> }) => R,
 ): System<R>
-/** Each positional query supplies one iterable, even when there are no matching entities. */
-export function system<const Q extends readonly Query[], R>(
+/** Positional parameters support the same descriptors as named parameters. */
+export function system<const Q extends readonly Param[], R>(
     ...args: [...Q, (...rows: Arguments<Q>) => R]
 ): System<R>
 export function system<R>(...args: unknown[]): System<R> {
@@ -172,7 +190,7 @@ export function system<R>(...args: unknown[]): System<R> {
     // query list, and only the callback boundary needs to know the names.
     let names: readonly string[] | undefined
     let run = callback as Callback<R>
-    if (args.length === 1 && !isQuery(args[0])) {
+    if (args.length === 1 && !isParam(args[0])) {
         const input = args[0]
         if (!input || typeof input !== "object" || Array.isArray(input)) {
             throw new TypeError("Expected a query or a named query object")
@@ -183,9 +201,17 @@ export function system<R>(...args: unknown[]): System<R> {
         args = entries.map(([, q]) => q)
         run = (...rows) => callback(Object.fromEntries(keys.map((key, i) => [key, rows[i]])))
     }
-    if (!args.every(isQuery)) throw new TypeError("Expected a query for each system parameter")
+    if (!args.every(isParam)) throw new TypeError("Expected a query, resource or Commands for each system parameter")
+    const resources = new Map<ResourceType, boolean>()
+    for (const p of args) {
+        if (!isResourceAccess(p)) continue
+        if (resources.has(p.resource) && (p.write || resources.get(p.resource))) {
+            throw new TypeError("A mutable resource must be requested only once per system")
+        }
+        resources.set(p.resource, p.write)
+    }
     return configure({
-        id: Object.freeze({}), queries: Object.freeze(args), names, run,
+        id: Object.freeze({}), params: Object.freeze(args), names, run,
         predecessors: Object.freeze([]), successors: Object.freeze([]),
     })
 }
@@ -196,14 +222,31 @@ export interface Batch {
     slots: Uint32Array
     columns: ({ type: number; write: boolean; data: DataView } | null)[]
 }
+export type ResourceInput = { fields: Data; schema: ResourceType["schema"]; write: boolean }
+export type Input = Batch | ResourceInput | null
 export type Changes = Map<ComponentType, Map<number, Data>>
 
 export class Frame {
     readonly changes: Changes = new Map()
+    readonly pending: (() => void)[] = []
     #active = true
     constructor(readonly types: ComponentType[], readonly entities: (Entity | undefined)[]) {}
 
-    end() { this.#active = false }
+    end() {
+        this.#active = false
+        this.pending.length = 0
+    }
+
+    enqueue(command: () => void) {
+        if (!this.#active) throw new Error("Commands used outside their system")
+        this.pending.push(command)
+    }
+
+    bind(input: Input, commands?: CommandBuffer) {
+        if (!input) return commands
+        if ("fields" in input) return input.write ? input.fields : Object.freeze(input.fields)
+        return this.rows(input)
+    }
 
     rows({ slots, columns }: Batch): Iterable<unknown[]> {
         const { changes, types, entities } = this

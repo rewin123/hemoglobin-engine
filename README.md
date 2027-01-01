@@ -78,6 +78,7 @@ cd web
 npm ci
 npm test
 node examples/health.ts
+node examples/resources.ts  # ресурс дистанции и параметры плагина
 node examples/app.ts        # два плагина и два кадра, x = 6
 node examples/changes.ts    # добавление, замена и снятие компонента
 node examples/schedule.js   # две системы в Worker, затем вывод 85 15
@@ -93,6 +94,7 @@ node examples/schedule.js   # две системы в Worker, затем выв
 ```sh
 blood run                  # корабль подбирает маяк на пятом такте
 blood run hb.example.main  # здоровье героя растёт с 80 до 85
+blood run hb.resources_example.main # общий счётчик дистанции, distance = 6
 blood run hb.app_example.main       # два плагина и два кадра, x = 6
 blood run hb.schedule_example.main  # две цепочки систем, x = 3, hp = 24
 blood run hb.changes_example.main   # наблюдение за Health
@@ -158,6 +160,50 @@ pub fn main() fails { hb.ScheduleError } {
 запуска и метод [Plugin.build](https://github.com/bevyengine/bevy/blob/main/crates/bevy_app/src/plugin.rs).
 Из [стадий Bevy](https://github.com/bevyengine/bevy/blob/main/crates/bevy_app/src/main_schedule.rs)
 взяты стадии запуска и кадра без фиксированного шага и загрузки сцен.
+
+## Ресурсы
+
+Ресурс хранит одно значение своего типа на мир. В [игре](web/examples/solar/game.js)
+ресурс `Race` содержит дистанцию, скорость и очки. Плагин подключается через
+`app.add(FlightPlugin)`. Системы `Startup` создают сущности через `Commands`,
+а системы `Update` обрабатывают ввод, движение, столкновения и камеру.
+
+```ts
+const Race = resource({ distance: f32(0) })
+const drive = system({ race: ResMut(Race) }, ({ race }) => {
+    race.distance += 3
+})
+
+const FlightPlugin = plugin(app => {
+    app.addResource(Race())
+    app.addSystem(Update, drive)
+})
+```
+
+В [веб-версии](web/README.md#ресурсы-и-команды) есть `Res` для чтения
+и `ResMut` для записи, включая системы Worker. В Blood ресурсом может быть
+любой тип, удовлетворяющий `std.Storable`. Отдельный derive не нужен.
+
+```blood
+@derive(Copy)
+struct Race { distance: i64 = 0 }
+
+@derive(hb.System)
+priv fn drive(race: hb.ResMut<Race>) {
+    let _ = race.update { mut run => run.distance += 3 }
+}
+```
+
+- При сборке вызови `app.add_resource(Race {})`. В работающем мире доступны
+  `insert_resource`, `has_resource<T>()`, `get_resource<T>()` и `remove_resource<T>()`.
+- Параметры `Res<T>` и `ResMut<T>` дают снимок через `get()` для `T: std.Clone`.
+  Результат имеет тип `Option<T>`. При отсутствии ресурса или занятом
+  заимствовании `ResMut.update` возвращает `false`.
+- В типизированном `Schedule` два чтения совместимы, запись исключает другие
+  обращения к тому же ресурсу. Ресурс и компонент одного типа независимы.
+  Данные со `std.Pinned` обрабатываются на потоке владельца мира.
+
+[Пример на Blood](examples/resources.blood) и [пример на TypeScript](web/examples/resources.ts).
 
 ## Системы
 
@@ -371,6 +417,7 @@ priv fn watch(
 |---|---|
 | [src/app](src/app/) | Приложение, плагины и порядок стадий |
 | [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood) и [Bundle](src/ecs/bundle.blood) |
+| [src/ecs/resource.blood](src/ecs/resource.blood) | Ресурсы мира и параметры `Res`, `ResMut` |
 | [src/ecs/system.blood](src/ecs/system.blood) | Запуск систем, [@derive(System)](src/ecs/derive_system.blood), параметры и [SystemQuery](src/ecs/query/system_query.blood) |
 | [src/ecs/schedule.blood](src/ecs/schedule.blood) | Расписание, [граф зависимостей](src/ecs/schedule_graph.blood) и [доступ к пулам](src/ecs/storage/schedule_access.blood) |
 | [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |

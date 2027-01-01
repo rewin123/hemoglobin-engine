@@ -1,0 +1,32 @@
+namespace hb.resources_example
+
+@derive(Copy)
+struct Race { distance: i64 = 0 }
+@derive(Copy)
+struct Speed { value: i64 }
+
+@derive(hb.System)
+priv fn drive(speed: hb.Res<Speed>, race: hb.ResMut<Race>) {
+    let .Some(s) = speed.get() else { return }
+    let _ = race.update { mut run => run.distance += s.value }
+}
+
+@derive(Copy)
+struct RacePlugin {}
+impl hb.Plugin for RacePlugin {
+    fn build(plugin: RacePlugin, mut app: hb.App) {
+        app.add_resource(Race {})
+        if !app.world.has_resource<Speed>() { app.add_resource(Speed { value: 3 }) }
+        app.add_system(.Update, drive.scheduled())
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, hb.ScheduleError } {
+    let app = hb.App.new()
+    defer hb.App.close(move app)
+    app.add(RacePlugin {})
+    app.update()?
+    app.update()?
+    let .Some(race) = app.world.remove_resource<Race>() else { return }
+    std.sys.Stdio.write_out("distance = ${race.distance}\n")?
+}

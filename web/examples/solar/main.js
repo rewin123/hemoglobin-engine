@@ -1,6 +1,6 @@
-import { App, Entity, Query, Render, system } from "../../dist/index.js"
+import { App, Commands, Entity, PostStartup, Query, Render, Res, plugin, system } from "../../dist/index.js"
 import { THREE, ThreeRenderPlugin, ThreeSync, getThree, getThreeSystems } from "../../dist/three.js"
-import { FlightPlugin, Model, Race, Ship } from "./game.js"
+import { Controls, FlightPlugin, Model, Race, Ship } from "./game.js"
 import { barrier, ring, ship, sparks } from "./models.js"
 import { landscape } from "./landscape.js"
 
@@ -51,7 +51,11 @@ function event(name, points) {
     void node.offsetWidth
     node.className = points ? "show" : "hit"
 }
-function viewPlugin(app) {
+const ViewPlugin = plugin(app => {
+    app.addSystem(PostStartup, system(Commands, Query(Entity, Ship), (commands, ships) => {
+        for (const [entity] of ships) commands.insert(entity, ThreeSync({ rotation: false }))
+    }))
+    let previousPoints = 0, previousShields = 3
     const three = getThree(app)
     const { scene, renderer } = three
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -66,9 +70,12 @@ function viewPlugin(app) {
     const cells = [...document.querySelectorAll(".shields i")]
     app.addSystem(
         Render,
-        system({ pilot: Query(Entity, Ship), races: Query(Race) }, ({ pilot, races }) => {
-            const [[entity, player]] = pilot,
-                [[race]] = races
+        system({ pilot: Query(Entity, Ship), race: Res(Race) }, ({ pilot, race }) => {
+            const [[entity, player]] = pilot
+            if (race.points > previousPoints) event("ring", race.points - previousPoints)
+            if (player.shields < previousShields) event("hit")
+            previousPoints = race.points
+            previousShields = player.shields
             scroll(race.distance, canvas.clientWidth / canvas.clientHeight)
             const model = three.getObject(entity)
             if (model) {
@@ -110,16 +117,13 @@ function viewPlugin(app) {
         })
         for (const asset of assets) asset.dispose()
     })
-}
+})
 
 async function start() {
     const app = await App.new()
-    app.add(FlightPlugin(input, event))
-    // Let the ECS set translation and scale. The cockpit roll is animated by the game.
-    const player = app.world.runSystem(system(Query(Entity, Ship), (rows) => [...rows][0][0]))
-    app.world.insert(player, ThreeSync({ rotation: false }))
+    app.add(FlightPlugin)
     app.add(ThreeRenderPlugin({ canvas, pixelRatio: () => Math.min(devicePixelRatio, 1.5) }))
-    app.add({ build: viewPlugin })
+    app.add(ViewPlugin)
     const { renderer } = getThree(app)
     getThree(app).onDispose(() => renderer.setAnimationLoop(null))
     async function frame(now) {
@@ -134,7 +138,9 @@ async function start() {
                 Number(pressed.has("ArrowRight") || pressed.has("KeyD")) -
                 Number(pressed.has("ArrowLeft") || pressed.has("KeyA"))
             input.narrow = Math.max(0, Math.min(1, 1.35 - canvas.clientWidth / canvas.clientHeight))
+            app.world.insertResource(Controls({ ...input, pointer: input.aim != null, aim: input.aim ?? 0 }))
             await app.update()
+            input.reset = false
         } finally {
             pending = false
         }

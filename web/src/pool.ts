@@ -1,13 +1,13 @@
 import type { ComponentType, Data } from "./component.js"
-import type { Batch, Remote } from "./system.js"
+import type { Input, Remote } from "./system.js"
 
 export type Request = {
     remote: Remote
     schemas: ComponentType["schema"][]
-    batches: Batch[]
+    batches: Input[]
     names?: readonly string[]
 }
-export type Response = { changes: [number, Map<number, Data>][] } | { error: string }
+export type Response = { changes: [number, Map<number, Data>][]; resources: [number, Data][] } | { error: string }
 type Thread = Worker | import("node:worker_threads").Worker
 type Slot = { thread: Thread; pending?: { resolve(value: Response): void; reject(reason: unknown): void } }
 
@@ -52,10 +52,10 @@ export class WorkerPool {
     async run(request: Request) {
         const slot = [...this.#slots].find(s => !s.pending) ?? await this.#create()
         this.#slots.add(slot)
-        const buffers = request.batches.flatMap(b => [
+        const buffers = request.batches.flatMap(b => b && "columns" in b ? [
             b.slots.buffer as ArrayBuffer,
             ...b.columns.flatMap(c => c ? [c.data.buffer as ArrayBuffer] : []),
-        ])
+        ] : [])
         return new Promise<Response>((resolve, reject) => {
             slot.pending = { resolve, reject }
             try {

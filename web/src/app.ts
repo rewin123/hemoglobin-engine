@@ -1,5 +1,6 @@
 import { createWorld, type World } from "./index.js"
 import { Schedule, prepareSchedule, runSchedule } from "./schedule.js"
+import type { ResourceValue } from "./resource.js"
 import type { System } from "./system.js"
 import type { WasmSource } from "./wasm.js"
 
@@ -17,7 +18,27 @@ export interface Plugin {
     build(app: App): void
 }
 
+const pluginTypes = new WeakMap<object, object>()
+
+/** Plain plugins can be passed directly to add. Configured plugins share a key per declaration. */
+export function plugin<A extends unknown[], R>(
+    build: (app: App, ...args: A) => R & (Extract<R, PromiseLike<unknown>> extends never ? unknown : never),
+): A extends [] ? Plugin : (...args: A) => Plugin
+export function plugin<A extends unknown[]>(build: (app: App, ...args: A) => unknown): unknown {
+    const make = (...args: A): Plugin => {
+        const value = { build: (app: App) => build(app, ...args) }
+        pluginTypes.set(value, make)
+        return value
+    }
+    // A callable also supports default/optional arguments without guessing arity from Function.length.
+    const factory = Object.assign(make, { build })
+    pluginTypes.set(factory, make)
+    return factory
+}
+
 function pluginKey(plugin: Plugin): string | object {
+    const key = pluginTypes.get(plugin)
+    if (key) return key
     const prototype = Object.getPrototypeOf(plugin)
     return plugin.name ?? (prototype && prototype !== Object.prototype ? prototype : plugin)
 }
@@ -77,6 +98,12 @@ export class App {
         } finally {
             this.#building = nested
         }
+        return this
+    }
+
+    addResource(value: ResourceValue): this {
+        this.#checkConfigurable()
+        this.world.insertResource(value)
         return this
     }
 

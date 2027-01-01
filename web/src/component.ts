@@ -1,11 +1,10 @@
-// Schemas describe packed 32-bit words. 64-bit fields occupy two consecutive words.
-export const i32 = "i32", u32 = "u32", i64 = "i64", u64 = "u64"
-export const f32 = "f32", f64 = "f64", bool = "bool"
+import { normalize, type Fields, type Init, type Scalar, type Schema, type SchemaOf, type Spec } from "./fields.js"
+export { i32, u32, i64, u64, f32, f64, bool } from "./fields.js"
 
-type Scalar = typeof i32 | typeof u32 | typeof i64 | typeof u64 | typeof f32 | typeof f64 | typeof bool
-type Schema = Readonly<Record<string, Scalar>>
-type Value<T extends Scalar> = T extends "bool" ? boolean : T extends "i64" | "u64" ? bigint : number
-export type Fields<S extends Schema> = { -readonly [K in keyof S]: Value<S[K]> }
+// Schemas describe packed 32-bit words. 64-bit fields occupy two consecutive words.
+const i32 = "i32", u32 = "u32", i64 = "i64", u64 = "u64"
+const f32 = "f32", f64 = "f64", bool = "bool"
+
 export type Data = Record<string, number | boolean | bigint>
 
 const type = Symbol("component")
@@ -14,9 +13,6 @@ export interface ComponentType<S extends Schema = Schema> {
     readonly schema: S
 }
 
-export type Component<S extends Schema> = ComponentType<S> & {
-    (fields: Fields<S>): ComponentValue
-}
 export type ComponentValue = { readonly component: ComponentType; readonly fields: Data }
 export type ComponentData<C extends ComponentType> = Fields<C["schema"]>
 
@@ -29,10 +25,14 @@ export function layout(component: ComponentType) {
     return found
 }
 
-export function component<const S extends Schema>(schema: S): Component<S>
-export function component<const S extends Schema>(schema: S, defaults: Fields<S>):
-    ComponentType<S> & ((fields?: Partial<Fields<S>>) => ComponentValue)
-export function component<const S extends Schema>(schema: S, defaults?: Fields<S>) {
+export type Component<S extends Spec, AllDefaults extends boolean = false> = ComponentType<SchemaOf<S>> & {
+    (...args: Init<S, AllDefaults>): ComponentValue
+}
+
+export function component<const S extends Spec>(spec: S): Component<S>
+export function component<const S extends Spec>(spec: S, defaults: Fields<SchemaOf<S>>): Component<S, true>
+export function component(spec: Spec, defaults?: Data) {
+    const { schema, initial } = normalize(spec)
     let words = 0
     const fields = Object.entries(schema).map(([key, kind]) => {
         if (![i32, u32, i64, u64, f32, f64, bool].includes(kind)) {
@@ -42,11 +42,11 @@ export function component<const S extends Schema>(schema: S, defaults?: Fields<S
         words += kind === f64 || kind === i64 || kind === u64 ? 2 : 1
         return { key, kind, offset }
     })
-    const initial = defaults && { ...defaults }
-    const create = (fields?: Partial<Fields<S>>): ComponentValue => ({
-        component: result, fields: { ...initial, ...fields } as Data,
+    if (defaults) Object.assign(initial, defaults)
+    const create = (fields?: Data): ComponentValue => ({
+        component: result, fields: { ...initial, ...fields },
     })
-    const result = Object.assign(create, { schema: Object.freeze({ ...schema }), [type]: true as const })
+    const result = Object.assign(create, { schema, [type]: true as const })
     layouts.set(result, { fields, words })
     return Object.freeze(result)
 }
@@ -114,4 +114,11 @@ export function decode(component: ComponentType, view: DataView, index: number):
     const data: Data = Object.create(null)
     for (const { key, kind, offset } of fields) data[key] = read(view, index * words * 4 + offset, kind)
     return { ...data }
+}
+
+export type Bundle = ComponentValue | readonly ComponentValue[]
+
+/** Compose reusable lists without giving a bundle an entity or a component type. */
+export function bundle<A extends unknown[]>(make: (...args: A) => readonly Bundle[]) {
+    return (...args: A): readonly ComponentValue[] => make(...args).flat()
 }

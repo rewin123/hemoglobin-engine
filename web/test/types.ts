@@ -1,3 +1,4 @@
+import { Commands, plugin, resource, Res, ResMut, u32, f32 } from "hemoglobin-engine"
 import { App, Startup, Update, type Plugin } from "hemoglobin-engine"
 import { Schedule, bool, component, entity, f64, i32, i64, mut, query, system, type Entity, type World } from "hemoglobin-engine"
 import { Render, Transform, setRenderBackend } from "hemoglobin-engine"
@@ -84,9 +85,9 @@ world.runSystem(system(
 query(entity).removed(mut(Health))
 
 const app = await App.new()
-const plugin: Plugin = { build(app) { app.addSystem(Startup, tick) } }
-app.add(plugin).add({ build(app) { app.addSystem(Update, worker.after(next)).addSystem(Update, next) } })
-const active: boolean = app.hasPlugin(plugin)
+const basicPlugin: Plugin = { build(app) { app.addSystem(Startup, tick) } }
+app.add(basicPlugin).add({ build(app) { app.addSystem(Update, worker.after(next)).addSystem(Update, next) } })
+const active: boolean = app.hasPlugin(basicPlugin)
 const frame: Promise<void> = app.update()
 // @ts-expect-error a plugin must implement build
 app.add(tick)
@@ -115,3 +116,41 @@ setRenderBackend(app, { render(frame) {
 native.attach(player, {})
 // @ts-expect-error transform fields are numbers
 Transform({ y: false })
+
+const Score = resource({ points: u32(0), distance: f32(0) })
+const Config = resource({ age: u32, enabled: bool(true) })
+const scorePlugin = plugin(app => {
+    app.addResource(Score())
+    app.addSystem(Startup, system(Commands, commands => commands.spawn(Health({ hp: 100 }))))
+    app.addSystem(Update, system({
+        score: ResMut(Score), config: Res(Config), heroes: query(Health),
+    }, ({ score, config, heroes }) => {
+        for (const [hero] of heroes) if (config.enabled) score.points += hero.hp
+        // @ts-expect-error immutable resource
+        config.age++
+        // @ts-expect-error no unknown fields
+        score.health++
+    }))
+})
+app.add(scorePlugin)
+const configPlugin = plugin((app, age: number) => { app.addResource(Config({ age })) })
+app.add(configPlugin(3))
+// @ts-expect-error argument required
+configPlugin()
+// @ts-expect-error no asynchronous registration
+plugin(async app => { app.addResource(Score()) })
+// @ts-expect-error missing field without default
+Config()
+// @ts-expect-error invalid scalar default
+u32("0")
+// @ts-expect-error not a query component
+query(Score)
+// @ts-expect-error cannot spawn a resource
+world.spawn(Score())
+// @ts-expect-error wrong access kind
+Res(Health)
+// @ts-expect-error cannot register a component as a resource
+app.addResource(Health({ hp: 3 }))
+const points: number | undefined = world.getResource(Score)?.points
+// @ts-expect-error immutable snapshot
+world.getResource(Score)!.points++

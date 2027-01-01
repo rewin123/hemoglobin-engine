@@ -1,0 +1,110 @@
+namespace hb
+
+// A private nominal type separates resource and component accesses even if T
+// is used for both. Reuse typed leases and schedule transfers, with no entity
+// slot or membership bits. The dense column has at most one value.
+@derive(Copy)
+priv struct ResourceCell<T> { value: T }
+impl<T> Component for ResourceCell<T> {
+    fn component_name(value: ResourceCell<T>) -> str { "resource" }
+}
+
+pub fn World.insert_resource<T: std.Storable>(mut w: World, move value: T) {
+    match move ticket<ResourceCell<T>>(w) {
+        .Claimed(t) => {
+            let (lease, pool) = std.hot.box_open(move t)
+            pool.values.clear()
+            pool.values.push(ResourceCell { value: move value })
+            std.hot.box_restore(move lease, move pool)
+        },
+        .Invalid => {
+            let p = Pool<ResourceCell<T>> { id: w.entries.len() + 1 }
+            p.values.push(ResourceCell { value: move value })
+            w.entries.push(Entry {
+                members: std.BitSet.new(),
+                handle: std.hot.box_new(move p),
+                erase: { _, _ => },
+                destroy: { h => std.hot.box_drop<Pool<ResourceCell<T>>>(h) },
+            })
+            // Pool ids also index the change log. Resources have no slot history.
+            std.sync.Shared.with_mutex(w.log) { mut log => log.histories.push(History {}) }
+        },
+        .Busy => {},
+    }
+}
+
+pub fn App.add_resource<T: std.Storable>(mut app: App, move value: T) requires !app.started {
+    app.world.insert_resource(move value)
+}
+
+pub fn World.has_resource<T: std.Storable>(w: World) -> bool {
+    match move ticket<ResourceCell<T>>(w) {
+        .Claimed(t) => {
+            let (lease, pool) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move pool)
+            !pool.values.is_empty()
+        },
+        .Busy => true, .Invalid => false,
+    }
+}
+
+pub fn World.get_resource<T: std.Storable + std.Clone>(w: World) -> Option<T> {
+    match move ticket<ResourceCell<T>>(w) {
+        .Claimed(t) => {
+            let (lease, pool) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move pool)
+            if pool.values.is_empty() { .None } else { .Some(pool.values[0].value.clone()) }
+        },
+        .Busy => .None, .Invalid => .None,
+    }
+}
+
+pub fn World.remove_resource<T: std.Storable>(mut w: World) -> Option<T> {
+    match move ticket<ResourceCell<T>>(w) {
+        .Claimed(t) => {
+            let (lease, pool) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move pool)
+            match move pool.values.try_pop() {
+                .Some(cell) => .Some(move cell.value),
+                .None => .None,
+            }
+        },
+        .Busy => .None, .Invalid => .None,
+    }
+}
+
+@derive(Copy)
+pub struct Res<T> { priv world: view World }
+@derive(Copy)
+pub struct ResMut<T> { priv world: view World }
+
+impl<T: std.Storable> SystemParam for Res<T> {
+    fn bind(context: SystemContext) -> Res<T> { Res<T> { world: context.world } }
+}
+impl<T: std.Storable> SystemParam for ResMut<T> {
+    fn bind(context: SystemContext) -> ResMut<T> { ResMut<T> { world: context.world } }
+}
+
+pub fn Res.get<T: std.Storable + std.Clone>(r: Res<T>) -> Option<T> { r.world.get_resource<T>() }
+pub fn ResMut.get<T: std.Storable + std.Clone>(r: ResMut<T>) -> Option<T> { r.world.get_resource<T>() }
+
+/// Visit the value in place. A missing resource or nested lease returns false.
+pub fn ResMut.update<T: std.Storable>(r: ResMut<T>, edit: (mut T) -> ()) -> bool {
+    match move ticket<ResourceCell<T>>(r.world) {
+        .Claimed(t) => {
+            let (lease, pool) = std.hot.box_open(move t)
+            defer std.hot.box_restore(move lease, move pool)
+            if pool.values.is_empty() { return false }
+            edit(mut pool.values[0].value)
+            true
+        },
+        .Busy => false, .Invalid => false,
+    }
+}
+
+pub fn read_resource<T: std.Storable + std.Portable + std.Clone>() -> Access {
+    read_pool<ResourceCell<T>>()
+}
+pub fn write_resource<T: std.Storable + std.Portable>() -> Access {
+    write_pool<ResourceCell<T>>()
+}

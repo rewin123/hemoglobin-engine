@@ -11,7 +11,7 @@
 TypeScript. Декораторы, плагины компилятора и отдельный сборщик не нужны.
 
 ```sh
-npm install ./hemoglobin-engine-0.6.0.tgz
+npm install ./hemoglobin-engine-0.7.0.tgz
 ```
 
 ```ts
@@ -54,32 +54,55 @@ try {
 освобождает мир и его рабочие потоки.
 
 ```ts
-import { App, Mut, Query, Update, component, i32, system, type Plugin } from "hemoglobin-engine"
+import {
+    App, Commands, Mut, Query, Res, ResMut, Startup, Update,
+    component, f32, plugin, resource, system, u32,
+} from "hemoglobin-engine"
 
-const Position = component({ x: i32 })
-const move = system(Query(Mut(Position)), rows => {
-    for (const [p] of rows) p.x++
+const Race = resource({ distance: f32(0), laps: u32(0) })
+const Speed = resource({ value: f32 })
+const Position = component({ x: f32(0) })
+
+const setupScene = system(Commands, commands => {
+    commands.spawn(Position())
 })
 
-function MotionPlugin(): Plugin {
-    return {
-        name: "motion",
-        build(app) {
-            app.addSystem(Update, move)
-        },
-    }
-}
+const move = system({
+    cars: Query(Mut(Position)),
+    speed: Res(Speed),
+    race: ResMut(Race),
+}, ({ cars, speed, race }) => {
+    for (const [pos] of cars) pos.x += speed.value
+    race.distance += speed.value
+})
+
+const SpeedPlugin = plugin((app, value: number) => {
+    app.addResource(Speed({ value }))
+})
+
+const FlightPlugin = plugin(app => {
+    app.addResource(Race())
+    app.add(SpeedPlugin(3))
+    app.addSystem(Startup, setupScene)
+    app.addSystem(Update, move)
+})
 
 const app = await App.new()
 try {
-    app.add(MotionPlugin())
-    const hero = app.world.spawn(Position({ x: 0 }))
-    await app.run()
-    console.log(app.world.get(hero, Position)?.x) // 1
+    app.add(FlightPlugin)
+    await app.update()
+    await app.update()
+    console.log(app.world.getResource(Race)) // { distance: 6, laps: 0 }
 } finally {
     app.close()
 }
 ```
+
+`plugin(app => …)` создаёт плагин, который можно передать прямо в `app.add`.
+Если после `app` указать параметры, получится фабрика. Каждое объявление
+`plugin` имеет собственный ключ. При повторном добавлении в тот же `App`
+используются настройки первого экземпляра. Плагины на классах и объекты
+с `build(app)` по-прежнему поддерживаются.
 
 `app.add(plugin)` сразу вызывает синхронный `build(app)`. Плагин можно
 реализовать классом или обычным объектом. Для фабрики укажи постоянное
@@ -103,6 +126,55 @@ try {
 запуска сохраняются, следующий вызов повторяет незавершённую стадию запуска.
 
 [Пример с двумя плагинами](examples/app.ts) и [игровой цикл на Canvas](examples/orbits.js).
+
+## Ресурсы и команды
+
+Ресурс хранит одно значение на мир и доступен всем его системам по типу.
+Он не занимает слот сущности и не попадает в `Query`. Два объявления
+`resource` с одинаковой схемой создают независимые типы. В веб-версии
+ресурсы принадлежат JS-объекту `World` и используют ту же проверку плоских
+скалярных данных, что и компоненты. При закрытии мира они освобождаются.
+
+| Вызов | Результат |
+|---|---|
+| `app.addResource(Race())` | Добавляет или заменяет ресурс при сборке приложения |
+| `world.insertResource(Race({ laps: 1 }))` | Добавляет или заменяет ресурс между запусками систем |
+| `world.hasResource(Race)` | Проверяет наличие значения |
+| `world.getResource(Race)` | Возвращает неизменяемый снимок или `undefined` |
+| `world.removeResource(Race)` | Удаляет ресурс и возвращает прежний снимок или `undefined` |
+
+В системе укажи `Res(Race)` для чтения или `ResMut(Race)` для записи.
+Оба варианта дают один объект с полями. Их можно сочетать с любым числом
+запросов в позиционной или именованной форме. Если ресурс отсутствует,
+система сообщит об ошибке до вызова функции. Изменяемый ресурс запрашивай
+один раз. При исключении или ошибке в данных система отклоняет изменения
+и отбрасывает накопленные команды.
+
+`Schedule` допускает параллельное чтение. Запись исключает одновременный
+доступ к этому же ресурсу. Если нужен конкретный порядок, укажи `after`
+или `before`. В Worker передаётся копия данных. После успешного завершения
+изменения `ResMut` публикуются вместе с изменениями компонентов.
+
+Для структурных изменений из системы есть параметр `Commands`. Его методы
+`spawn(...items)`, `insert(entity, ...items)`, `remove(entity, type)` и
+`despawn(entity)` ставят операции в очередь. Они применяются в порядке
+вызова после успешного завершения системы и до запуска зависимых систем.
+`commands.spawn` ничего не возвращает. Получить созданные сущности можно
+запросом в следующей системе. Системы с `Commands` выполняются эксклюзивно
+в потоке владельца мира.
+
+```ts
+const car = bundle((x: number) => [Position({ x }), Velocity({ dx: 1 })])
+const spawnTrack = system({ commands: Commands }, ({ commands }) => {
+    commands.spawn(car(0))
+    commands.spawn(car(10))
+})
+```
+
+`bundle` объединяет компоненты и другие наборы. Такой набор можно передать
+и в `world.spawn`. См. [небольшой запускаемый пример](examples/resources.ts)
+и [плагин игры](examples/solar/game.js) с отдельными системами движения,
+столкновений и камеры.
 
 ## Браузер без сборщика
 
@@ -243,6 +315,12 @@ setRenderBackend(app, {
 объекты Three.js и пользовательские шейдеры остаются специфичными для бэкенда.
 
 ## Компоненты
+
+Вызов `component({ hp: i32(100), active: bool(true) })` задаёт значения по
+умолчанию. Поля без начального значения, например `hp: i32`, обязательны.
+Эти же правила действуют для `resource`. Начиная с 0.7 дескрипторы
+`i32`, `f32`, `bool` и остальные стали вызываемыми функциями. В самой
+`schema` по-прежнему хранятся строковые коды, например `"i32"`.
 
 У `component` есть необязательный второй аргумент с начальными значениями
 всех полей. Например, `const Size = component({ width: f32, height: f32 }, { width: 1, height: 1 })`
@@ -447,6 +525,7 @@ Blood. Динамические схемы TS хранятся в отдельн
 npm ci
 npm test
 node examples/health.ts
+node examples/resources.ts
 node examples/app.ts
 node examples/changes.ts
 node examples/schedule.js

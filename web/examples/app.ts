@@ -1,6 +1,6 @@
-import { App, Mut, Query, Startup, Update, component, i32, system, type Plugin } from "hemoglobin-engine"
+import { App, Mut, Query, Startup, Update, component, i32, plugin, system } from "hemoglobin-engine"
 
-const Position = component({ x: i32 })
+const Position = component({ x: i32(0) })
 const Velocity = component({ dx: i32 })
 
 const launch = system(Query(Mut(Velocity)), rows => {
@@ -10,25 +10,15 @@ const move = system(Query(Mut(Position), Velocity), rows => {
     for (const [p, v] of rows) p.x += v.dx
 })
 
-function MotionPlugin(): Plugin {
-    return {
-        name: "motion",
-        build(app) {
-            app.addSystem(Update, move)
-        },
-    }
-}
+const MotionPlugin = plugin(app => {
+    app.addSystem(Update, move)
+})
 
-function Game(speed: number): Plugin {
-    return {
-        name: "game",
-        build(app) {
-            app.add(MotionPlugin())
-            app.world.spawn(Position({ x: 0 }), Velocity({ dx: speed }))
-            app.addSystem(Startup, launch)
-        },
-    }
-}
+const Game = plugin((app, speed: number) => {
+    app.add(MotionPlugin)
+    app.world.spawn(Position(), Velocity({ dx: speed }))
+    app.addSystem(Startup, launch)
+})
 
 const app = await App.new()
 try {

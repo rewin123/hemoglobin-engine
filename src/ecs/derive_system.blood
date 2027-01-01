@@ -11,7 +11,8 @@ impl SystemParam for SystemContext {
         "impl hb.AppTask for {T}.Task"],
     uses: [hb.SystemContext, hb.SystemParam, hb.SystemTask, hb.Scheduled, hb.scheduled,
         hb.read_pool, hb.write_pool, hb.filter_pool, hb.exclusive_access, hb.read_entities,
-        hb.watch_pool, hb.begin_observation, hb.end_observation, hb.AppTask])
+        hb.watch_pool, hb.begin_observation, hb.end_observation, hb.AppTask,
+        hb.read_resource, hb.write_resource])
 pub trait System {}
 
 pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -100,6 +101,15 @@ priv fn describe(s: std.meta.Schema, mut b: std.meta.Builder, mut pools: Vec<std
         let params = if args.is_empty() { info.type_args.clone() } else { args.clone() }
         match role {
             .Parameter => {
+                if path == "hb.Res" || path == "hb.ResMut" {
+                    let seen = std.BitSet.new()
+                    if pinned_data(s, params[0], mut seen) {
+                        let expr = std.meta.fn_call(mut b, s.uses[8], [])
+                        pools.push(.Value { expr })
+                    } else if path == "hb.Res" { add_access(mut b, mut pools, s.uses[14], params[0]) }
+                    else { add_access(mut b, mut pools, s.uses[15], params[0]) }
+                    return false
+                }
                 if path == "hb.SystemQuery" {
                     let _ = describe(s, mut b, mut pools, params[0], .Data)
                     return params.len() > 1 && describe(s, mut b, mut pools, params[1], .Filter)

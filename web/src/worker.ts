@@ -1,5 +1,5 @@
 import { component } from "./component.js"
-import { definition, entity, Frame, type System } from "./system.js"
+import { Commands, definition, entity, Frame, type System } from "./system.js"
 import type { Request, Response } from "./pool.js"
 
 async function run({ remote, schemas, batches, names }: Request): Promise<Response> {
@@ -11,8 +11,15 @@ async function run({ remote, schemas, batches, names }: Request): Promise<Respon
         if (JSON.stringify(spec.names) !== JSON.stringify(names)) {
             throw new TypeError("Mismatched worker query names for " + remote.name)
         }
-        if (spec.queries.length !== batches.length || spec.queries.some((q, i) => {
-            const { columns } = batches[i]
+        if (spec.params.length !== batches.length || spec.params.some((q, i) => {
+            const batch = batches[i]
+            if (!batch || q === Commands) return true
+            if ("resource" in q) {
+                return !("fields" in batch) || batch.write !== q.write ||
+                    JSON.stringify(q.resource.schema) !== JSON.stringify(batch.schema)
+            }
+            if (!("columns" in batch)) return true
+            const { columns } = batch
             return columns.length !== q.terms.length || q.terms.some((term, j) => {
                 const c = columns[j]
                 if (term === entity) return c !== null
@@ -23,8 +30,11 @@ async function run({ remote, schemas, batches, names }: Request): Promise<Respon
         })) throw new TypeError("Mismatched worker queries for " + remote.name)
         const frame = new Frame(schemas.map(schema => component(schema)), [])
         try {
-            await spec.run(...batches.map(batch => frame.rows(batch)))
-            return { changes: Array.from(frame.changes, ([type, rows]) => [frame.types.indexOf(type), rows]) }
+            await spec.run(...batches.map(batch => frame.bind(batch)))
+            return {
+                changes: Array.from(frame.changes, ([type, rows]) => [frame.types.indexOf(type), rows]),
+                resources: batches.flatMap((b, i) => b && "fields" in b && b.write ? [[i, b.fields]] : []),
+            }
         } finally {
             frame.end()
         }

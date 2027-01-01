@@ -1,0 +1,81 @@
+namespace hb
+
+@derive(Copy, Eq)
+priv struct Score { value: i64 }
+
+@derive(System)
+priv fn add_points(speed: Res<Velocity>, score: ResMut<Score>) {
+    let .Some(v) = speed.get() else { return }
+    let _ = score.update { mut s => s.value += v.dx }
+}
+
+@derive(System)
+priv fn move_by_speed(speed: Res<Velocity>, query: SystemQuery<Mut<Position>>) {
+    let .Some(v) = speed.get() else { return }
+    query.each { mut pos => pos.x += v.dx }
+}
+
+@derive(System)
+priv fn double_speed(speed: ResMut<Velocity>) {
+    let _ = speed.update { mut v => v.dx *= 2 }
+}
+
+test "resources survive despawn and do not alias components or other worlds" {
+    let app = App.new()
+    defer App.close(move app)
+    let other = World.new()
+    defer World.close(move other)
+    app.add_resource(Velocity { dx: 4, dy: 1 })
+    app.add_resource(Score { value: 1 })
+    let e = app.world.spawn((Velocity { dx: 99, dy: 0 }, Position { x: 7, y: 1 }))
+    assert app.world.has_resource<Velocity>()
+    assert !other.has_resource<Velocity>()
+    app.add_system(.Update, add_points.scheduled())
+    app.update()?
+    assert app.world.get_resource<Score>() == .Some(Score { value: 5 })
+    assert app.world.despawn(e)
+    assert app.world.get_resource<Velocity>() == .Some(Velocity { dx: 4, dy: 1 })
+    app.world.insert_resource(Velocity { dx: 6, dy: 0 })
+    app.world.run_system(add_points.system)
+    assert app.world.remove_resource<Score>() == .Some(Score { value: 11 })
+    assert !app.world.has_resource<Score>()
+    app.update()?
+    assert app.world.get_resource<Score>().is_none()
+    app.world.insert_resource(Score { value: 0 })
+    app.update()?
+    assert app.world.get_resource<Score>() == .Some(Score { value: 6 })
+}
+
+test "resource accesses use the schedule graph with shared reads and exclusive writes" {
+    let w = World.new()
+    defer World.close(move w)
+    w.insert_resource(Velocity { dx: 1, dy: 1 })
+    let e = w.spawn(Position { x: 0, y: 0 })
+    w.insert_resource(Score { value: 0 })
+    let a = add_points.scheduled()
+    let b = move_by_speed.scheduled()
+    let writer = double_speed.scheduled()
+    let s = Schedule.new().add(writer.after(a).after(b)).add(a).add(b)
+    let nodes = build_graph(s.systems)?
+    let _ = bind_pools(s.tasks, w, mut nodes)
+    assert !nodes[1].conflicts.get(2)
+    assert nodes[0].conflicts.get(1)
+    assert nodes[0].conflicts.get(2)
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..8 { s.run(mut w)? }
+    }
+    assert w.get_resource<Score>() == .Some(Score { value: 255 })
+    assert w.position(e) == .Some(Position { x: 255, y: 0 })
+    assert w.get_resource<Velocity>() == .Some(Velocity { dx: 256, dy: 1 })
+}
+
+test "resources can own heap data" {
+    let w = World.new()
+    defer World.close(move w)
+    w.insert_resource(Label { text: "an owned string that needs heap storage" })
+    let .Some(label) = w.remove_resource<Label>() else {
+        assert false
+        return
+    }
+    assert label.text == "an owned string that needs heap storage"
+}

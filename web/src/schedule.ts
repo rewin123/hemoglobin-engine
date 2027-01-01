@@ -1,15 +1,22 @@
-import { definition, entity, type System } from "./system.js"
+import { Commands, definition, entity, type System } from "./system.js"
+import type { ResourceType } from "./resource.js"
 import type { ComponentType } from "./component.js"
 import type { World } from "./index.js"
 
 export const runSchedule = Symbol("runSchedule")
 export const prepareSchedule = Symbol("prepareSchedule")
 type Start = (job: System) => Promise<void>
-type Access = Map<ComponentType, boolean>
+type Access = Map<ComponentType | ResourceType, boolean>
 
-function accesses(job: System): Access {
+function accesses(job: System): Access | null {
     const result: Access = new Map()
-    for (const q of job[definition].queries) {
+    for (const q of job[definition].params) {
+        // Structural writes can invalidate membership for any query.
+        if (q === Commands) return null
+        if ("resource" in q) {
+            result.set(q.resource, q.write)
+            continue
+        }
         // Changed reads revision metadata, which writers update on completion.
         for (const { kind, type } of q.changes) {
             if (kind === "changed" && !result.has(type)) result.set(type, false)
@@ -24,7 +31,8 @@ function accesses(job: System): Access {
     return result
 }
 
-function conflict(a: Access, b: Access) {
+function conflict(a: Access | null, b: Access | null) {
+    if (!a || !b) return true
     for (const [type, write] of a) if (b.has(type) && (write || b.get(type))) return true
     return false
 }
