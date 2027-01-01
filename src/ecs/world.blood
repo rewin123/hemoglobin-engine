@@ -2,6 +2,7 @@ namespace hb
 
 /// Owns typed pools on the creating thread. Use defer World.close(move world).
 pub linear struct World {
+    priv worker: bool = false
     priv pin: std.Pinned = std.Pinned {}
     priv entries: Vec<Entry> = []
     priv entities: Entities = Entities {}

@@ -1,0 +1,186 @@
+namespace hb
+
+@derive(System)
+priv fn boost(targets: SystemQuery<Mut<Health>>) {
+    targets.each { mut h => h.hp *= 2 }
+}
+
+@derive(System)
+priv fn repair(targets: SystemQuery<(Mut<Health>, Regen), Without<Label>>) {
+    targets.each { mut h, r => h.hp += r.amount }
+}
+
+test "schedule orders and reuses tasks" {
+    let w = World.new()
+    defer World.close(move w)
+    let a = w.spawn((Health { hp: 10 }, Regen { amount: 5 }))
+    let b = w.spawn((Position { x: 1, y: 0 }, Velocity { dx: 2, dy: 3 }))
+    let first = boost.scheduled()
+    let last = repair.scheduled()
+    let s = Schedule.new().add(last.after(first)).add(movement.scheduled()).add(first.before(last))
+    provide { std.tasks.PoolTasks } {
+        s.run(mut w)?
+        s.run(mut w)?
+    }
+    assert w.get<Health>(a) == .Some(Health { hp: 55 })
+    assert w.position(b) == .Some(Position { x: 5, y: 6 })
+}
+
+@derive(System)
+priv fn accelerate(q: SystemQuery<(Mut<Velocity>, Regen)>) {
+    q.each { mut v, r => v.dx += r.amount }
+}
+
+@derive(System)
+priv fn set_rate(q: SystemQuery<Mut<Regen>>) {
+    q.each { mut r => r.amount = 7 }
+}
+
+@derive(System)
+priv fn record(q: SystemQuery<(Health, Mut<Position>)>) {
+    q.each { h, mut p => p.y = h.hp }
+}
+
+test "schedule conflicts span multiple queries and unblock after each completion" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn((Health { hp: 1 }, Regen { amount: 2 }, Velocity { dx: 0, dy: 0 }))
+    assert w.insert(e, Position { x: 0, y: 0 })
+    let s = Schedule.new().add(set_rate.scheduled()).add(mix.scheduled())
+        .add(accelerate.scheduled()).add(record.scheduled().after(mix.scheduled()))
+    let nodes = build_graph(s.systems)?
+    let _ = bind_pools(s.tasks, w, mut nodes)
+    assert nodes[0].conflicts.get(1) && nodes[0].conflicts.get(2)
+    assert nodes[1].conflicts.get(3)
+    assert !nodes[1].conflicts.get(2)
+    let q = new_queue(nodes)
+    assert claim(mut q, nodes) == .Some(1)
+    assert claim(mut q, nodes) == .Some(2)
+    assert claim(mut q, nodes) == .None
+    complete(mut q, nodes, 1)
+    assert claim(mut q, nodes) == .Some(3)
+    complete(mut q, nodes, 2)
+    assert claim(mut q, nodes) == .Some(0)
+}
+
+test "parallel readers see shared input and filters across repeated runs and worlds" {
+    let w = World.new()
+    defer World.close(move w)
+    let other = World.new()
+    defer World.close(move other)
+    let a = w.spawn((Health { hp: 2 }, Regen { amount: 1 }, Velocity { dx: 0, dy: 0 }))
+    let b = w.spawn((Health { hp: 5 }, Regen { amount: 2 }, Label { text: "paused" }))
+    let c = other.spawn((Velocity { dx: 1, dy: 1 }, Regen { amount: 2 }, Health { hp: 0 }))
+    let s = Schedule.new().add(repair.scheduled()).add(accelerate.scheduled())
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..50 { s.run(mut w)? }
+        s.run(mut other)?
+        assert w.remove<Label>(b).is_some()
+        s.run(mut w)?
+    }
+    assert w.get<Health>(a) == .Some(Health { hp: 53 })
+    assert w.get<Health>(b) == .Some(Health { hp: 7 })
+    assert w.velocity(a) == .Some(Velocity { dx: 51, dy: 0 })
+    assert other.get<Health>(c) == .Some(Health { hp: 2 })
+    assert other.velocity(c) == .Some(Velocity { dx: 3, dy: 1 })
+}
+
+test "schedule rejects cycles duplicates and missing tasks before any writes" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn(Health { hp: 1 })
+    let x = boost.scheduled()
+    let y = repair.scheduled()
+    let bad = Schedule.new().add(x).add(y.after(x).before(x))
+    let missing = Schedule.new().add(x.before(y))
+    let duplicate = Schedule.new().add(x).add(x)
+    let errors: u64 = 0
+    provide { std.tasks.PoolTasks } {
+        Schedule.new().run(mut w)?
+        bad.run(mut w) catch { ScheduleError.Cycle => { errors += 1 }, _ => ? }
+        missing.run(mut w) catch { ScheduleError.Missing { .. } => { errors += 1 }, _ => ? }
+        duplicate.run(mut w) catch { ScheduleError.Duplicate { .. } => { errors += 1 }, _ => ? }
+    }
+    assert errors == 3
+    assert w.get<Health>(e) == .Some(Health { hp: 1 })
+}
+
+@derive(System)
+priv fn mix(a: SystemQuery<Regen>, b: SystemQuery<Mut<Health>>, c: SystemQuery<Health>) {
+    a.each { r => let _ = r.amount }
+    b.each { mut h => h.hp += 1 }
+    c.each { h => let _ = h.hp }
+}
+
+@derive(Component, Copy)
+priv struct OwnerOnly { pin: std.Pinned = std.Pinned {}, value: u64 }
+
+@derive(System)
+priv fn owner_update(q: SystemQuery<Mut<OwnerOnly>>) {
+    q.each { mut item => item.value += 1 }
+}
+
+test "schedule keeps pinned data on the owner" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn(OwnerOnly { value: 0 })
+    w.run_system(owner_update.system)
+    let s = Schedule.new().add(movement.scheduled()).add(owner_update.scheduled())
+    provide { std.tasks.PoolTasks } { s.run(mut w)? }
+    let .Some(item) = w.get<OwnerOnly>(e) else {
+        assert false
+        return
+    }
+    assert item.value == 2
+}
+
+@derive(System)
+priv fn flag_entities(q: SystemQuery<Entity, With<Regen>>, data: SystemQuery<Mut<Health>>) -> u64 {
+    let count: u64 = 0
+    q.each { _ => count += 1 }
+    if count != 0 { data.each { mut h => h.hp += 1 } }
+    count
+}
+
+test "membership filters do not block writers and write conflicts have no implicit edge" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn((Health { hp: 1 }, Regen { amount: 1 }))
+    let schedule = Schedule.new().add(flag_entities.scheduled()).add(set_rate.scheduled()).add(boost.scheduled())
+    let nodes = build_graph(schedule.systems)?
+    let _ = bind_pools(schedule.tasks, w, mut nodes)
+    assert !nodes[0].conflicts.get(1)
+    assert nodes[0].conflicts.get(2)
+    assert nodes[0].waiting == 0 && nodes[2].waiting == 0
+    provide { std.tasks.PoolTasks } { schedule.run(mut w)? }
+    let h = w.get<Health>(e) ?? Health { hp: 0 }
+    assert h.hp == 3 || h.hp == 4
+    assert w.get<Regen>(e) == .Some(Regen { amount: 7 })
+}
+
+@derive(System)
+priv fn copy_text(q: SystemQuery<(Label, Mut<Suffix>)>) {
+    q.each { label, mut suffix => suffix.text = label.text.clone() }
+}
+
+@derive(System)
+priv fn check_text(q: SystemQuery<(Label, Mut<Health>)>) {
+    q.each { label, mut h =>
+        if label.text == "a string that exceeds inline storage" { h.hp += 1 }
+    }
+}
+
+test "parallel readers preserve owned payloads and existing pair layouts" {
+    let w = World.new()
+    defer World.close(move w)
+    let e = w.spawn((Label { text: "a string that exceeds inline storage" }, Suffix { text: "" }, Health { hp: 0 }))
+    let _ = w.spawn((Suffix { text: "other" }, Health { hp: 5 }))
+    w.run_system(check_text.system)
+    let s = Schedule.new().add(copy_text.scheduled()).add(check_text.scheduled())
+    provide { std.tasks.PoolTasks } { s.run(mut w)? }
+    w.run_system(check_text.system)
+    assert w.get<Health>(e) == .Some(Health { hp: 3 })
+    assert w.remove<Label>(e).is_some()
+    let suffix = w.get<Suffix>(e) ?? Suffix { text: "" }
+    assert suffix.text == "a string that exceeds inline storage"
+}

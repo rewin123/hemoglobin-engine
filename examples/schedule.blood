@@ -1,0 +1,39 @@
+namespace hb.schedule_example
+
+@derive(hb.System)
+priv fn heal(heroes: hb.SystemQuery<(hb.Mut<hb.example.Health>, hb.example.Regen)>) {
+    heroes.each { mut hp, regen => hp.hp += regen.amount }
+}
+
+@derive(hb.System)
+priv fn double_health(heroes: hb.SystemQuery<hb.Mut<hb.example.Health>>) {
+    heroes.each { mut hp => hp.hp *= 2 }
+}
+
+@derive(hb.System)
+priv fn stop(movers: hb.SystemQuery<hb.Mut<hb.Velocity>>) {
+    movers.each { mut v => v.dx = 0 }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, hb.ScheduleError } {
+    let w = hb.World.new()
+    defer hb.World.close(move w)
+    let e = w.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: 3, dy: 0 }))
+    let _ = w.insert(e, hb.example.Health { hp: 10 })
+    let _ = w.insert(e, hb.example.Regen { amount: 2 })
+
+    let walk = hb.movement.scheduled()
+    let regen = heal.scheduled()
+    let schedule = hb.Schedule.new()
+        .add(double_health.scheduled().after(regen))
+        .add(walk.before(stop.scheduled()))
+        .add(regen)
+        .add(stop.scheduled())
+
+    provide { std.tasks.PoolTasks } {
+        schedule.run(mut w)?
+    }
+    let .Some(p) = w.position(e) else { return }
+    let .Some(h) = w.get<hb.example.Health>(e) else { return }
+    std.sys.Stdio.write_out("x = ${p.x}, hp = ${h.hp}\n")?
+}

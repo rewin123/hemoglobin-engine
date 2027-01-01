@@ -1,4 +1,4 @@
-import { bool, component, entity, f64, i32, i64, mut, query, system, type Entity, type World } from "hemoglobin-engine"
+import { Schedule, bool, component, entity, f64, i32, i64, mut, query, system, type Entity, type World } from "hemoglobin-engine"
 
 const Health = component({ hp: i32 })
 const Speed = component({ dx: f64, dy: f64, active: bool })
@@ -46,3 +46,14 @@ world.despawn({ index: e.index })
 world.runSystem(system(async () => 1))
 // @ts-expect-error snapshots are read-only
 world.get(e, Health)!.hp++
+
+const worker = tick.inWorker(import.meta.url, "tick")
+const next = system(query(mut(Health)), async rows => {
+    for (const [h] of rows) h.hp++
+})
+const schedule = new Schedule().add(worker.before(next)).add(next.after(worker))
+const running: Promise<void> = schedule.run(world)
+// @ts-expect-error a dependency must be another system
+tick.after(Health)
+// @ts-expect-error the schedule only accepts systems
+schedule.add(query(Health))

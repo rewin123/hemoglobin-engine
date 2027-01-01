@@ -5,8 +5,11 @@ impl SystemParam for SystemContext {
     fn bind(context: SystemContext) -> SystemContext { context }
 }
 
-/// On a function f, generate f.system for World.run_system without a parameter struct.
-@deriver(hb.derive_system, outputs: ["fn {T}.system"], uses: [hb.SystemContext, hb.SystemParam])
+/// Generate f.system for World.run_system and f.scheduled() for Schedule.add.
+@deriver(hb.derive_system,
+    outputs: ["fn {T}.system", "struct {T}.Task", "impl hb.SystemTask for {T}.Task", "fn {T}.scheduled"],
+    uses: [hb.SystemContext, hb.SystemParam, hb.SystemTask, hb.Scheduled, hb.scheduled,
+        hb.read_pool, hb.write_pool, hb.filter_pool, hb.exclusive_access, hb.read_entities])
 pub trait System {}
 
 pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -19,6 +22,7 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
     }
     let b = std.meta.builder(s)
     let args: Vec<std.meta.CallArg> = []
+    let pools: Vec<std.meta.ListItem> = []
     for p in sig.params {
         if !std.meta.is_read(p.convention) {
             return .Refuse {
@@ -31,12 +35,132 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
             std.meta.read_arg(context),
         ])
         args.push(std.meta.read_arg(param))
+        describe(s, mut b, mut pools, p.ty, .Parameter)
     }
     let ty = std.meta.push_ty(mut b, .Named { def: s.uses[0], args: [] })
     let context = std.meta.ParamSig { name: "context", ty, convention: .Read, attrs: [], refined: .None }
     let body = std.meta.fn_call(mut b, s.target, args)
-    std.meta.items(b, [std.meta.Item.Fn {
+    let wrapper = std.meta.Item.Fn {
         name: "${sig.name}.system", params: [context], return_type: sig.return_type,
         needs: [], overflow: .Default, body,
-    }])
+    }
+    let marker = std.meta.Item.Struct { name: "${sig.name}.Task", fields: [] }
+    let task_ty = std.meta.push_ty(mut b, .Emitted { item: 1 })
+    let run_context = std.meta.param(mut b, 1)
+    let invoke = std.meta.fn_call(mut b, std.meta.emitted_def(0), [std.meta.read_arg(run_context)])
+    let unit = std.meta.push_expr(mut b, .Unit)
+    let run = std.meta.push_expr(mut b, .Block { stmts: [invoke], has_tail: false, tail: unit })
+    let access = std.meta.push_expr(mut b, .List { items: pools, clause: .None })
+    let task = std.meta.Item.Impl { trait_def: s.uses[2], self_type: task_ty, fns: [
+        std.meta.ImplFn { name: "execute", overflow: .Default, body: run },
+        std.meta.ImplFn { name: "accesses", overflow: .Default, body: access },
+    ] }
+    let output = std.meta.push_ty(mut b, .Named { def: s.uses[3], args: [task_ty] })
+    let value = std.meta.quote_record(mut b, std.meta.emitted_def(1), [])
+    let name = std.meta.str_lit(mut b, info.path)
+    let create = std.meta.fn_call(mut b, s.uses[4], [std.meta.read_arg(value), std.meta.read_arg(name)])
+    let factory = std.meta.Item.Fn {
+        name: "${sig.name}.scheduled", params: [], return_type: output,
+        needs: [], overflow: .Default, body: create,
+    }
+    std.meta.items(b, [wrapper, marker, task, factory])
+}
+
+@derive(Copy)
+priv enum Role { Parameter, Data, Filter }
+
+priv fn describe(s: std.meta.Schema, mut b: std.meta.Builder, mut pools: Vec<std.meta.ListItem>,
+    ty: std.meta.Ty, role: Role
+) {
+    let node = std.meta.ty_node(s, ty)
+    if node is .Tuple { items } {
+        for item in items { describe(s, mut b, mut pools, item, role) }
+        return
+    }
+    if node is .Named { def, args } {
+        let info = std.meta.def_info(s, def)
+        let path = if info.generic_path == "" { info.path.clone() } else { info.generic_path.clone() }
+        let params = if args.is_empty() { info.type_args.clone() } else { args.clone() }
+        match role {
+            .Parameter => {
+                if path == "hb.SystemQuery" {
+                    describe(s, mut b, mut pools, params[0], .Data)
+                    if params.len() > 1 { describe(s, mut b, mut pools, params[1], .Filter) }
+                    return
+                }
+            },
+            .Data => {
+                if path == "hb.Entity" {
+                    let expr = std.meta.fn_call(mut b, s.uses[9], [])
+                    pools.push(.Value { expr })
+                    return
+                }
+                let seen = std.BitSet.new()
+                if pinned_data(s, ty, mut seen) {
+                    let expr = std.meta.fn_call(mut b, s.uses[8], [])
+                    pools.push(.Value { expr })
+                    return
+                }
+                if path == "hb.Mut" { add_access(mut b, mut pools, s.uses[6], params[0]) }
+                else { add_access(mut b, mut pools, s.uses[5], ty) }
+                return
+            },
+            .Filter => {
+                if path == "hb.All" { return }
+                if path == "hb.Or" {
+                    for p in params { describe(s, mut b, mut pools, p, .Filter) }
+                    return
+                }
+                if path == "hb.With" || path == "hb.Without" {
+                    add_access(mut b, mut pools, s.uses[7], params[0])
+                    return
+                }
+            },
+        }
+    }
+    // A user-defined parameter or predicate may inspect anything in the world.
+    let expr = std.meta.fn_call(mut b, s.uses[8], [])
+    pools.push(.Value { expr })
+}
+
+priv fn add_access(mut b: std.meta.Builder, mut pools: Vec<std.meta.ListItem>,
+    callee: std.meta.Def, ty: std.meta.Ty
+) {
+    let expr = std.meta.push_expr(mut b, .Call {
+        callee, type_args: [ty], has_member: false, member: "", args: []
+    })
+    pools.push(.Value { expr })
+}
+
+// A pinned payload cannot enter a shared hot box. Keep these systems usable
+// through run_system as well as on the owning thread in a schedule.
+priv fn pinned_data(s: std.meta.Schema, ty: std.meta.Ty, mut seen: std.BitSet) -> bool {
+    if seen.get(ty.id) { return false }
+    let _ = seen.set(ty.id)
+    match std.meta.ty_node(s, ty) {
+        .Named { def, args } => {
+            let info = std.meta.def_info(s, def)
+            if info.path == "std.Pinned" { return true }
+            for arg in args { if pinned_data(s, arg, mut seen) { return true } }
+            for arg in info.type_args { if pinned_data(s, arg, mut seen) { return true } }
+            match info.shape {
+                .Struct { fields, .. } => {
+                    for field in fields { if pinned_data(s, field.ty, mut seen) { return true } }
+                },
+                .Enum { variants, .. } => {
+                    for v in variants {
+                        for field in v.fields { if pinned_data(s, field.ty, mut seen) { return true } }
+                    }
+                },
+                _ => {},
+            }
+        },
+        .Tuple { items } => {
+            for item in items { if pinned_data(s, item, mut seen) { return true } }
+        },
+        .Array { elem, .. } => return pinned_data(s, elem, mut seen),
+        .Fn { .. } => return true,
+        _ => {},
+    }
+    false
 }

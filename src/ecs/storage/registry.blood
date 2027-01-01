@@ -19,6 +19,7 @@ priv fn erase_slot<T: Component + std.Storable>(handle: u64, slot: u64) {
 priv fn ticket<T: Component + std.Storable>(w: World) -> std.hot.BoxClaim<std.hot.BoxTicket<Pool<T>>> {
     let key = std.hot.box_key<Pool<T>>()
     for entry in w.entries {
+        if entry.handle == 0 { continue }
         match move std.hot.try_box_ticket(entry.handle, key) {
             .Claimed(t) => return .Claimed(move t),
             .Busy => return .Busy,
@@ -47,6 +48,7 @@ priv fn register<T: Component + std.Storable>(mut w: World, slot: u64, move valu
 priv fn pool_id<T: Component + std.Storable>(w: World) -> u64 {
     let key = std.hot.box_key<Pool<T>>()
     for i in 0..w.entries.len() {
+        if w.entries[i].handle == 0 { continue }
         match move std.hot.try_box_ticket(w.entries[i].handle, key) {
             .Claimed(t) => {
                 let (lease, pool) = std.hot.box_open(move t)

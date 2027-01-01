@@ -1,0 +1,166 @@
+namespace hb
+
+@derive(Copy)
+priv enum Mode { Read, Write, Filter, Entities, Exclusive }
+
+/// Type-erased operations are only ever constructed and invoked on the same thread.
+pub struct Access {
+    priv mode: Mode
+    priv resolve: fn(World) -> u64
+    priv share: fn(u64) -> u64
+    priv restore: fn(u64, u64) -> ()
+    priv snapshot: fn(u64) -> u64
+    priv destroy: fn(u64) -> ()
+}
+
+pub fn exclusive_access() -> Access {
+    Access {
+        mode: .Exclusive, resolve: { _ => 0u64 }, share: { h => h },
+        restore: { _, _ => }, snapshot: { h => h }, destroy: { _ => },
+    }
+}
+
+pub fn read_entities() -> Access {
+    let a = exclusive_access()
+    a.mode = .Entities
+    a
+}
+
+pub fn filter_pool<T: Component + std.Storable>() -> Access {
+    let a = exclusive_access()
+    a.mode = .Filter
+    a.resolve = { w => pool_id<T>(w) }
+    a.snapshot = { _ => std.hot.box_new(Pool<T> { id: 0 }) }
+    a.destroy = { h => std.hot.box_drop<Pool<T>>(h) }
+    a
+}
+
+pub fn write_pool<T: Component + std.Storable + std.Portable>() -> Access {
+    let a = filter_pool<T>()
+    a.mode = .Write
+    a.share = { h => std.hot.box_new_shared(std.hot.box_take<Pool<T>>(h)) }
+    a.restore = { h, shared => std.hot.box_put(h, std.hot.box_into_inner<Pool<T>>(shared)) }
+    a
+}
+
+pub fn read_pool<T: Component + std.Storable + std.Portable + std.Clone>() -> Access {
+    let a = write_pool<T>()
+    a.mode = .Read
+    a.snapshot = { h =>
+        std.hot.with_box_mut<Pool<T>, u64>(h) { mut p => std.hot.box_new(p.clone()) }
+    }
+    a
+}
+
+// Resolve types anew for each world. No system can change membership during a run.
+priv fn bind_pools<L: Dispatch>(tasks: L, w: World, mut nodes: Vec<Node>) -> Vec<Access> {
+    let transfers: Vec<Access> = []
+    for _ in w.entries { transfers.push(exclusive_access()) }
+    for i in 0..nodes.len() {
+        for a in tasks.describe_job(i) {
+            let id = (a.resolve)(w)
+            nodes[i].pools.push(id)
+            if a.mode is .Exclusive { nodes[i].exclusive = true }
+            if a.mode is .Entities { nodes[i].entities = true }
+            if id == 0 { continue }
+            if a.mode is .Filter {
+                let _ = nodes[i].filters.set(id)
+                continue
+            }
+            transfers[id - 1] = a.clone()
+            if a.mode is .Write { let _ = nodes[i].writes.set(id) }
+            else { let _ = nodes[i].reads.set(id) }
+        }
+        let writes = nodes[i].writes.clone()
+        nodes[i].reads.difference_with(writes)
+        for j in 0..i {
+            if !writes.is_disjoint(nodes[j].writes) || !writes.is_disjoint(nodes[j].reads)
+                || !nodes[i].reads.is_disjoint(nodes[j].writes) {
+                let _ = nodes[i].conflicts.set(j)
+                let _ = nodes[j].conflicts.set(i)
+            }
+        }
+    }
+    transfers
+}
+
+priv struct WorkerPools {
+    handles: Vec<u64> = []
+    members: Vec<std.BitSet> = []
+    generations: Vec<u64> = []
+    repeated: std.BitSet = std.BitSet.new()
+}
+
+// Transfer the dense vectors once. The owner keeps its pinned registry and
+// restores the original handles when all scoped workers have joined.
+priv fn share_pools(w: World, transfers: Vec<Access>, nodes: Vec<Node>) -> WorkerPools {
+    let pools = WorkerPools {}
+    let filters = std.BitSet.new()
+    let entities = false
+    let seen = std.BitSet.new()
+    for node in nodes {
+        filters.union_with(node.filters)
+        entities = entities || node.entities
+        pools.repeated.union_with(seen.intersection(node.reads))
+        seen.union_with(node.reads)
+    }
+    if entities { pools.generations = w.entities.generations.clone() }
+    for i in 0..transfers.len() {
+        let a = transfers[i]
+        let h = if a.mode is .Exclusive { 0u64 } else { (a.share)(w.entries[i].handle) }
+        pools.handles.push(h)
+        if filters.get(i + 1) { pools.members.push(w.entries[i].members.clone()) }
+        else { pools.members.push(std.BitSet.new()) }
+    }
+    pools
+}
+
+priv fn restore_pools(w: World, transfers: Vec<Access>, pools: WorkerPools) {
+    for i in 0..transfers.len() {
+        if pools.handles[i] != 0 { (transfers[i].restore)(w.entries[i].handle, pools.handles[i]) }
+    }
+}
+
+priv fn worker_world(pools: WorkerPools) -> World {
+    let w = World { worker: true, entities: Entities { generations: pools.generations.clone() } }
+    for members in pools.members {
+        w.entries.push(Entry { members: members.clone(), handle: 0, erase: { _, _ => }, destroy: { _ => } })
+    }
+    w
+}
+
+priv fn run_job<L: Dispatch>(tasks: L, i: u64, node: Node, pools: WorkerPools,
+    snapshots: std.sync.Mutex<()>, mut w: World
+) {
+    let accesses = tasks.describe_job(i)
+    for k in 0..node.pools.len() {
+        let id = node.pools[k]
+        if id == 0 || w.entries[id - 1].handle != 0 { continue }
+        let a = accesses[k]
+        let h = pools.handles[id - 1]
+        if node.writes.get(id) {
+            w.entries[id - 1].handle = h
+        } else if node.reads.get(id) {
+            if !(a.mode is .Read) { continue }
+            // Even immutable queries open exclusive hot-box leases. Copy only
+            // pools with multiple readers, under a short lock, before user code.
+            if pools.repeated.get(id) {
+                let copy = snapshots.with { mut _ => (a.snapshot)(h) }
+                w.entries[id - 1].handle = copy
+                w.entries[id - 1].destroy = a.destroy
+            } else { w.entries[id - 1].handle = h }
+        } else {
+            // With/Without need a type marker and the membership bits only.
+            w.entries[id - 1].handle = (a.snapshot)(0)
+            w.entries[id - 1].destroy = a.destroy
+        }
+    }
+    tasks.invoke(i, SystemContext { world: w })
+    for entry in mut w.entries {
+        if entry.handle != 0 {
+            (entry.destroy)(entry.handle)
+            entry.handle = 0
+            entry.destroy = { _ => }
+        }
+    }
+}

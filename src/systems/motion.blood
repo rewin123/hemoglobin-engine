@@ -17,6 +17,7 @@ pub fn World.tick(mut w: World) {
 }
 
 /// Advance every moving entity by one simulation tick.
+@derive(System)
 pub fn movement(movers: SystemQuery<(Mut<Position>, Velocity)>) {
     movers.each { mut pos, v =>
         pos.x += v.dx

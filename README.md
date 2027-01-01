@@ -37,6 +37,7 @@ cd web
 npm ci
 npm test
 node examples/health.ts
+node examples/schedule.js   # две системы в Worker, затем вывод 85 15
 ```
 
 В [примере на Canvas](web/examples/index.html) одна система обновляет
@@ -49,6 +50,7 @@ node examples/health.ts
 ```sh
 blood run                  # корабль подбирает маяк на пятом такте
 blood run hb.example.main  # здоровье героя растёт с 80 до 85
+blood run hb.schedule_example.main  # две цепочки систем, x = 3, hp = 24
 ```
 
 Во [втором примере](examples/components.blood) компоненты игры `Health`, `Regen`
@@ -138,8 +140,51 @@ let frozen: Vec<hb.Entity> = []
 hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 ```
 
-Системы выполняются последовательно. Регистрации по `SystemId`, планировщика
-и очереди команд пока нет. Создавай и удаляй сущности между вызовами систем.
+## Параллельное расписание
+
+`@derive(hb.System)` даёт функции второй способ запуска через `.scheduled()`.
+В [примере](examples/schedule.blood) лечение и движение независимы. Удвоение
+здоровья ждёт лечения, а остановка ждёт движения.
+
+```blood
+let walk = hb.movement.scheduled()
+let regen = heal.scheduled()
+let schedule = hb.Schedule.new()
+    .add(double_health.scheduled().after(regen))
+    .add(walk.before(stop.scheduled()))
+    .add(regen)
+    .add(stop.scheduled())
+
+provide { std.tasks.PoolTasks } {
+    schedule.run(mut world)?
+}
+```
+
+В Blood каждый `add` возвращает новое расписание с расширенным типом.
+Это позволяет передавать задачи рабочим потокам без указателей на функции.
+В `main` или тесте подключи `PoolTasks`. В вызываемых функциях укажи
+`needs { std.tasks.Tasks } fails { hb.ScheduleError }`. Чтобы проверить результат
+в одном потоке, запусти пример с `BLOOD_THREADS=1`. Для [TypeScript](web/README.md#schedule)
+используй `new Schedule()`, отдельные вызовы `schedule.add(...)` и
+`await schedule.run(world)`.
+
+- Система запускается один раз за проход. Расписание можно использовать
+  в следующих кадрах и в других мирах. Результаты функций отбрасываются.
+- `after` и `before` задают зависимости между системами. Добавь каждую систему
+  один раз, в любом порядке. Повтор, пропущенная зависимость или цикл
+  прерывают запуск до первого вызова системы.
+- Два чтения совместимы. Запись исключает одновременное чтение и запись
+  того же типа во всех запросах. Проверки присутствия через `With` и `Without`
+  не читают значения. Разные фильтры не разрешают параллельную запись одного типа.
+- Как в [исполнителе Bevy](https://github.com/bevyengine/bevy/blob/main/crates/bevy_ecs/src/schedule/executor/multi_threaded.rs),
+  очередность задают только явные зависимости. Планировщик проверяет готовые
+  системы после каждого завершения. При выборе он отдаёт предпочтение системе,
+  блокирующей меньше других готовых систем. Порядок добавления ничего не гарантирует.
+- Во время прохода структура мира неизменна. Нативные потоки получают доступ
+  к объявленным пулам. Для нескольких читателей одного типа создаются копии,
+  поскольку обход удерживает пул целиком. Запись требует `std.Portable`, чтение
+  также требует `std.Clone`. Системы с `std.Pinned`, пользовательскими параметрами
+  или неизвестными фильтрами запускаются отдельно на потоке владельца мира.
 
 ## Запросы
 
@@ -172,6 +217,7 @@ hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 |---|---|
 | [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood) и [Bundle](src/ecs/bundle.blood) |
 | [src/ecs/system.blood](src/ecs/system.blood) | Запуск систем, [@derive(System)](src/ecs/derive_system.blood), параметры и [SystemQuery](src/ecs/query/system_query.blood) |
+| [src/ecs/schedule.blood](src/ecs/schedule.blood) | Расписание, [граф зависимостей](src/ecs/schedule_graph.blood) и [доступ к пулам](src/ecs/storage/schedule_access.blood) |
 | [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |
 | [src/ecs/storage](src/ecs/storage/) | Реестр типов, плотные массивы, разреженные индексы и отдельная фиксированная группа |
 | [src/systems](src/systems/) | Системы движка и их компоненты, начиная с [движения](src/systems/motion.blood) |
@@ -207,13 +253,16 @@ hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
   линейный по числу зарегистрированных типов и выполняется вне цикла по сущностям.
 
 Веб-мир и нативный мир используют общий код сущностей и пулов. Веб-мир
-хранит динамические компоненты отдельно от типов Blood. Редактор,
-встроенный рендерер и параллельный планировщик пока в планах.
+хранит динамические компоненты отдельно от типов Blood. Редактор и
+встроенный рендерер пока в планах.
 
 ## Подключение из отдельного пакета
 
 При локальной разработке движок и игру можно включить в общий Blood workspace.
 Перенеси `toolchain` из манифеста движка в корневой `workspace.blood`.
+В `engine/package.blood` замени `entry: "hb.main"` на `src: "src"`. Так в
+зависимость войдёт только библиотека. Подключать `PoolTasks` в приложении
+должна точка входа игры. Blood запрещает это примерам внутри зависимости.
 Если папки называются `engine` и `game`, рабочая конфигурация выглядит так.
 
 ```blood

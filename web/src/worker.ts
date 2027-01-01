@@ -1,0 +1,38 @@
+import { component } from "./component.js"
+import { definition, entity, Frame, type System } from "./system.js"
+import type { Request, Response } from "./pool.js"
+
+async function run({ remote, schemas, batches }: Request): Promise<Response> {
+    try {
+        const job: System = (await import(remote.url))[remote.name]
+        const spec = job?.[definition]
+        if (!spec) throw new TypeError("Expected exported system " + remote.name)
+        // Reject accidental selection of an export with a different signature.
+        if (spec.queries.length !== batches.length || spec.queries.some((q, i) => {
+            const { columns } = batches[i]
+            return columns.length !== q.terms.length || q.terms.some((term, j) => {
+                const c = columns[j]
+                if (term === entity) return c !== null
+                if (!c || c.write !== ("write" in term)) return true
+                const type = "write" in term ? term.write : term
+                return JSON.stringify(type.schema) !== JSON.stringify(schemas[c.type])
+            })
+        })) throw new TypeError("Mismatched worker queries for " + remote.name)
+        const frame = new Frame(schemas.map(component), [])
+        try {
+            await spec.run(...batches.map(batch => frame.rows(batch)))
+            return { changes: Array.from(frame.changes, ([type, rows]) => [frame.types.indexOf(type), rows]) }
+        } finally {
+            frame.end()
+        }
+    } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+    }
+}
+
+if (typeof self !== "undefined") {
+    self.onmessage = async event => self.postMessage(await run(event.data))
+} else {
+    const { parentPort } = await import("node:worker_threads")
+    parentPort!.on("message", async data => parentPort!.postMessage(await run(data)))
+}

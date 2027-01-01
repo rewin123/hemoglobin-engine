@@ -1,7 +1,7 @@
 # Hemoglobin Engine для TypeScript и JavaScript
 
 Компоненты регистрируются в работающем мире по мере использования. Они хранятся
-в WebAssembly. Системы пишутся на TS или JS и выполняются синхронно. Чтобы
+в WebAssembly. Системы на TS и JS можно запускать по одной или через `Schedule`. Чтобы
 добавить новый компонент, достаточно изменить код игры.
 
 ## Запуск готового пакета
@@ -10,7 +10,7 @@
 времени выполнения. Blood для запуска не требуется.
 
 ```sh
-npm install ./hemoglobin-engine-0.1.0.tgz
+npm install ./hemoglobin-engine-0.2.0.tgz
 ```
 
 ```ts
@@ -109,10 +109,79 @@ try {
 - Структурные изменения, закрытие мира и вложенный запуск в том же мире
   запрещены во время системы. Для удаления собери сущности в массив,
   верни его из системы и вызови `despawn` после `runSystem`.
-- Системы должны завершаться синхронно. Движок проверяет все изменяемые
+- Для `world.runSystem` функция должна завершаться синхронно. Движок проверяет все изменяемые
   значения перед записью. Если функция выбросила исключение или одно из
   значений не прошло проверку, правки компонентов этой системы отбрасываются.
   Внешние действия JS, например отрисовка, сохраняются.
+
+## Schedule
+
+Для работы на разных ядрах экспортируй системы из отдельного ES-модуля.
+Метод `.inWorker(import.meta.url, "heal")` указывает модуль и имя экспорта.
+Один и тот же файл загружается в основном потоке и в каждом Worker, поэтому
+создание мира и запуск игры держи в точке входа приложения.
+
+```ts
+// systems.ts
+import { component, i32, mut, query, system } from "hemoglobin-engine"
+
+export const Health = component({ hp: i32 })
+export const Energy = component({ amount: i32 })
+export const Regen = component({ amount: i32 })
+
+export const heal = system(query(mut(Health), Regen), rows => {
+    for (const [hp, regen] of rows) hp.hp += regen.amount
+}).inWorker(import.meta.url, "heal")
+
+export const recharge = system(query(mut(Energy), Regen), rows => {
+    for (const [energy, regen] of rows) energy.amount += regen.amount
+}).inWorker(import.meta.url, "recharge")
+```
+
+```ts
+// main.ts
+import { createWorld, Schedule, query, system } from "hemoglobin-engine"
+import { Health, Energy, Regen, heal, recharge } from "./systems.js"
+
+const world = await createWorld()
+try {
+    world.spawn(Health({ hp: 80 }), Energy({ amount: 10 }), Regen({ amount: 5 }))
+    const report = system(query(Health, Energy), rows => {
+        for (const [health, energy] of rows) console.log(health.hp, energy.amount)
+    })
+    const schedule = new Schedule()
+    schedule.add(report.after(heal))
+    schedule.add(heal)
+    schedule.add(recharge.before(report))
+    await schedule.run(world) // 85 15
+} finally {
+    world.close()
+}
+```
+
+Скомпилируй оба файла в ES-модули или запусти готовый
+[пример](examples/schedule.js) через `node examples/schedule.js`.
+В браузере отдай файлы через HTTP вместе с `dist/worker.js` и остальными
+модулями пакета. В Node.js используется `worker_threads`. Рабочие потоки
+переиспользуются до `world.close()`.
+
+- Обычные замыкания работают в основном потоке. Асинхронные системы могут
+  перекрываться во время `await`. Для параллельных вычислений на CPU нужен
+  `.inWorker(...)`. Вызов `world.runSystem` всегда остаётся локальным и синхронным.
+- `new Schedule(n)` ограничивает число одновременно выполняющихся систем.
+  По умолчанию берётся `navigator.hardwareConcurrency`, минимум два места.
+  Для последовательного запуска используй `new Schedule(1)`.
+- Два чтения одного типа совместимы. `mut` исключает одновременное чтение или
+  запись этого типа во всех запросах. `with` и `without` проверяют только наличие.
+  Порядок гарантируют только `before` и `after`. Методы можно соединять в цепочки.
+  Цикл, отсутствующая система или повтор обнаруживаются до запуска.
+- Во время `run` используй объявленные запросы. Получить компонент через
+  `world.get`, изменить состав мира или запустить другой проход в этом же мире
+  можно после завершения. Worker получает копии столбцов, а идентификаторы
+  сущностей в нём действуют только в текущем вызове. Результаты функций игнорируются.
+- После проверки изменений система публикует их перед запуском зависимых систем.
+  При ошибке новые задачи не стартуют. `run` ждёт уже начатые задачи и отклоняет
+  Promise. Изменения успешно завершённых систем сохраняются.
 
 ## Устройство и сборка из репозитория
 
@@ -130,6 +199,7 @@ Blood. Динамические схемы TS хранятся в отдельн
 npm ci
 npm test
 node examples/health.ts
+node examples/schedule.js
 npm pack
 ```
 
