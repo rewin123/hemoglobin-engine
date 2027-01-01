@@ -1,0 +1,42 @@
+namespace hb
+
+// The generated wrapper binds every argument against this run's context.
+impl SystemParam for SystemContext {
+    fn bind(context: SystemContext) -> SystemContext { context }
+}
+
+/// On a function f, generate f.system for World.run_system without a parameter struct.
+@deriver(hb.derive_system, outputs: ["fn {T}.system"], uses: [hb.SystemContext, hb.SystemParam])
+pub trait System {}
+
+pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    let .Fn { sig, .. } = info.shape else {
+        return .Refuse { field: "", reason: "System expects a function" }
+    }
+    if !sig.needs.is_empty() || !sig.fails.is_empty() {
+        return .Refuse { field: "", reason: "run_system requires a function without needs or fails" }
+    }
+    let b = std.meta.builder(s)
+    let args: Vec<std.meta.CallArg> = []
+    for p in sig.params {
+        if !std.meta.is_read(p.convention) {
+            return .Refuse {
+                field: p.name.clone(),
+                reason: "borrow system parameters by default and use Mut<T> for component writes"
+            }
+        }
+        let context = std.meta.param(mut b, 0)
+        let param = std.meta.trait_call_typed(mut b, s.uses[1], "bind", [p.ty], [
+            std.meta.read_arg(context),
+        ])
+        args.push(std.meta.read_arg(param))
+    }
+    let ty = std.meta.push_ty(mut b, .Named { def: s.uses[0], args: [] })
+    let context = std.meta.ParamSig { name: "context", ty, convention: .Read, attrs: [], refined: .None }
+    let body = std.meta.fn_call(mut b, s.target, args)
+    std.meta.items(b, [std.meta.Item.Fn {
+        name: "${sig.name}.system", params: [context], return_type: sig.return_type,
+        needs: [], overflow: .Default, body,
+    }])
+}

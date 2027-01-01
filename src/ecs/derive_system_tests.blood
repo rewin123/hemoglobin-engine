@@ -1,0 +1,49 @@
+namespace hb
+
+@derive(System)
+priv fn health_report(
+    healing: SystemQuery<(Mut<Health>, Regen), Without<Label>>,
+    active: SystemQuery<Health, Without<Label>>,
+    paused: SystemQuery<Health, With<Label>>,
+    entities: SystemQuery<Entity>
+) -> (i64, i64, u64) {
+    healing.each { mut h, r => h.hp += r.amount }
+    let active_hp: i64 = 0
+    active.each { h => active_hp += h.hp }
+    let paused_hp: i64 = 0
+    paused.each { h => paused_hp += h.hp }
+    let count: u64 = 0
+    entities.each { _ => count += 1 }
+    (active_hp, paused_hp, count)
+}
+
+test "derived systems bind separate arguments in order and forward the result" {
+    let w = World.new()
+    defer World.close(move w)
+    assert w.run_system(health_report.system) == (0, 0, 0)
+    let _ = w.spawn((Health { hp: 5 }, Regen { amount: 2 }))
+    let b = w.spawn((Health { hp: 10 }, Regen { amount: 3 }, Label { text: "paused" }))
+    let _ = w.spawn_empty()
+    assert w.run_system(health_report.system) == (7, 10, 3)
+    assert w.remove<Label>(b).is_some()
+    assert w.run_system(health_report.system) == (22, 0, 3)
+}
+
+@derive(System)
+priv fn initial_health() -> Health { Health { hp: 10 } }
+
+@derive(System)
+priv fn restore(healing: SystemQuery<Mut<Health>>, boosts: SystemQuery<Mut<Regen>>) {
+    healing.each { mut h => h.hp += 1 }
+    boosts.each { mut r => r.amount = 0 }
+}
+
+test "derived systems support no arguments and unit returns" {
+    let w = World.new()
+    defer World.close(move w)
+    let base = w.run_system(initial_health.system)
+    let e = w.spawn((base, Regen { amount: 5 }))
+    w.run_system(restore.system)
+    assert w.get<Health>(e) == .Some(Health { hp: 11 })
+    assert w.get<Regen>(e) == .Some(Regen { amount: 0 })
+}

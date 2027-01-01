@@ -9,20 +9,18 @@ pub struct Regen { pub amount: i64 }
 @derive(hb.Component, Copy)
 pub struct Frozen {}
 
-@derive(hb.SystemParam, Copy)
-priv struct HeroQueries {
-    healing: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>
-    visible: hb.SystemQuery<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>>
+@derive(hb.System)
+priv fn update_heroes(
+    healing: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>,
+    visible: hb.SystemQuery<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>>,
     frozen: hb.SystemQuery<hb.Entity, hb.With<Frozen>>
-}
-
-priv fn update_heroes(q: HeroQueries) -> (i64, u64) {
-    q.healing.each { mut health, regen => health.hp += regen.amount }
+) -> (i64, u64) {
+    healing.each { mut health, regen => health.hp += regen.amount }
     let total: i64 = 0
-    q.visible.each { health => total += health.hp }
-    let frozen: u64 = 0
-    q.frozen.each { _ => frozen += 1 }
-    (total, frozen)
+    visible.each { health => total += health.hp }
+    let count: u64 = 0
+    frozen.each { _ => count += 1 }
+    (total, count)
 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -33,7 +31,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let _ = world.insert(hero, Regen { amount: 5 })
     let _ = world.spawn((Health { hp: 25 }, Regen { amount: 2 }, Frozen {}))
 
-    let (total, frozen) = world.run_system(update_heroes)
+    let (total, frozen) = world.run_system(update_heroes.system)
 
     if world.get<Health>(hero) is .Some(health) {
         std.sys.Stdio.write_out("${health.component_name()} = ${health.hp}, total = $total, frozen = $frozen\n")?

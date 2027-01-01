@@ -44,37 +44,48 @@ priv fn demo() -> Option<Health> {
 
 ### Несколько запросов в одной системе
 
-Добавляй в структуру с `@derive(hb.SystemParam, Copy)` столько полей, сколько
-нужно системе. Именованные наборы можно вкладывать друг в друга. В
-[примере с героями](examples/components.blood) система лечит героев, затем
-считает суммарное здоровье и число замороженных сущностей.
+Поставь `@derive(hb.System)` на функцию и перечисли запросы прямо в её
+аргументах. Движок не задаёт предел их числа. В [примере с героями](examples/components.blood)
+система лечит героев, затем считает суммарное здоровье и число замороженных
+сущностей.
 
 ```blood
-@derive(hb.SystemParam, Copy)
-priv struct HeroQueries {
-    healing: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>
-    visible: hb.SystemQuery<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>>
+@derive(hb.System)
+priv fn update_heroes(
+    healing: hb.SystemQuery<(hb.Mut<Health>, Regen), hb.Without<Frozen>>,
+    visible: hb.SystemQuery<Health, hb.Or<hb.With<hb.Position>, hb.With<Frozen>>>,
     frozen: hb.SystemQuery<hb.Entity, hb.With<Frozen>>
-}
-
-priv fn update_heroes(q: HeroQueries) -> (i64, u64) {
-    q.healing.each { mut health, regen => health.hp += regen.amount }
+) -> (i64, u64) {
+    healing.each { mut health, regen => health.hp += regen.amount }
     let total: i64 = 0
-    q.visible.each { health => total += health.hp }
-    let frozen: u64 = 0
-    q.frozen.each { _ => frozen += 1 }
-    (total, frozen)
+    visible.each { health => total += health.hp }
+    let count: u64 = 0
+    frozen.each { _ => count += 1 }
+    (total, count)
 }
 ```
 
-Вызов `let (total, frozen) = world.run_system(update_heroes)` вернёт результат
-функции. Каждый `each` освобождает пулы при выходе, поэтому второй запрос
-видит здоровье после лечения. Сами запросы действуют только во время вызова.
+Blood сохраняет исходную функцию и при компиляции создаёт для неё
+[`update_heroes.system`](src/ecs/derive_system.blood). Передай её в мир.
 
-Функция принимает один параметр. Кроме структуры и одиночного запроса можно
-передать пару или тройку параметров с `Copy`. Для большего числа запросов
-вкладывай кортежи, например `((a, b), (c, d), e)`. Структуры и кортежи
-можно сочетать. Примеры есть в [тестах систем](src/ecs/system_tests.blood).
+```blood
+let (total, frozen) = world.run_system(update_heroes.system)
+```
+
+Каждый аргумент должен реализовать `hb.SystemParam`. Пиши аргументы без
+`mut` и `move`, а для записи в компонент укажи `hb.Mut<T>` внутри запроса.
+Поддерживаются функции без аргументов и функции с результатом. Системы с
+`needs` или `fails` пока не поддерживаются. Каждый `each` освобождает пулы
+при выходе, поэтому второй запрос видит здоровье после лечения. Сами запросы
+действуют только во время вызова.
+
+### Повторное использование запросов
+
+Если несколько систем используют один набор запросов, его можно вынести
+в структуру с `@derive(hb.SystemParam, Copy)`. Поддерживаются также пары и
+тройки параметров с `Copy`. Структуры и кортежи можно вкладывать друг в друга.
+Функцию с одним таким аргументом можно передать прямо в `world.run_system`
+без `@derive(hb.System)`. Примеры есть в [тестах систем](src/ecs/system_tests.blood).
 
 Если ты реализовывал `SystemParam<R>.run` вручную, теперь реализуй
 [`SystemParam.bind(context)`](src/ecs/system.blood). Метод возвращает
@@ -122,7 +133,7 @@ hb.Query<hb.Entity, hb.With<Frozen>> {}.each(world) { e => frozen.push(e) }
 | Где | Что здесь меняем |
 |---|---|
 | [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood) и [Bundle](src/ecs/bundle.blood) |
-| [src/ecs/system.blood](src/ecs/system.blood) | Запуск систем, параметры и [SystemQuery](src/ecs/query/system_query.blood) |
+| [src/ecs/system.blood](src/ecs/system.blood) | Запуск систем, [@derive(System)](src/ecs/derive_system.blood), параметры и [SystemQuery](src/ecs/query/system_query.blood) |
 | [src/ecs/query](src/ecs/query/) | [Query и Mut](src/ecs/query/query.blood), [пары компонентов](src/ecs/query/pair.blood) и [фильтры](src/ecs/query/filter.blood) |
 | [src/ecs/storage](src/ecs/storage/) | Реестр типов, плотные массивы, разреженные индексы и отдельная фиксированная группа |
 | [src/systems](src/systems/) | Системы движка и их компоненты, начиная с [движения](src/systems/motion.blood) |
