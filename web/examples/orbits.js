@@ -1,4 +1,4 @@
-import { component, createWorld, f64, mut, query, system, u32 } from "../dist/index.js"
+import { Mut, Query, component, createWorld, f64, system, u32 } from "../dist/index.js"
 
 const Orbit = component({ angle: f64, speed: f64, radius: f64 })
 const Position = component({ x: f64, y: f64 })
@@ -28,7 +28,7 @@ for (const index of rings.keys()) {
 }
 
 let dt = 0
-const step = system(query(mut(Orbit), mut(Position)), satellites => {
+const step = system(Query(Mut(Orbit), Mut(Position)), satellites => {
     for (const [orbit, p] of satellites) {
         orbit.angle += orbit.speed * dt
         p.x = Math.cos(orbit.angle) * orbit.radius
@@ -44,7 +44,7 @@ function light(x, y, radius, color) {
     ctx.fill()
     ctx.shadowBlur = 0
 }
-const draw = system(query(Position, Color), satellites => {
+const draw = system(Query(Position, Color), satellites => {
     ctx.clearRect(-400, -240, 800, 480)
     for (const [i, radius] of rings.entries()) {
         ctx.strokeStyle = palette[i] + "50"

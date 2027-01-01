@@ -1,6 +1,7 @@
 import { decode, layout, type ComponentType, type ComponentData, type Data } from "./component.js"
 
 export const entity = Symbol("entity")
+export const Entity: typeof entity = entity
 export const identity = Symbol("entity identity")
 /** Keep this object as the handle. The numerical index can be reused after despawn. */
 export type Entity = { readonly index: number; readonly [identity]: true }
@@ -15,7 +16,37 @@ export function mut<C extends ComponentType>(type: C): Write<C> {
     return Object.freeze({ write: type })
 }
 
+export const Mut = mut
+
 export type ChangeFilter = Readonly<{ kind: "added" | "changed" | "removed"; type: ComponentType }>
+
+const filterKind = Symbol("query filter")
+/** Metadata-only condition created by Added, Changed, Removed, With or Without. */
+export interface QueryFilter {
+    readonly [filterKind]: ChangeFilter["kind"] | "with" | "without"
+    readonly type: ComponentType
+}
+type Part = Term | QueryFilter
+
+function marker(kind: QueryFilter[typeof filterKind]) {
+    return (type: ComponentType): QueryFilter => {
+        layout(type)
+        return Object.freeze({ [filterKind]: kind, type })
+    }
+}
+
+export const Added = marker("added")
+export const Changed = marker("changed")
+export const Removed = marker("removed")
+export const With = marker("with")
+export const Without = marker("without")
+
+// Preserve column order and mutability, including when filters occur between
+// data terms. A variable-length spread retains its possible data types.
+type DataTerms<T extends readonly Part[], Out extends readonly Term[] = readonly []> =
+    T extends readonly [infer Head extends Part, ...infer Tail extends Part[]]
+        ? Head extends Term ? DataTerms<Tail, readonly [...Out, Head]> : DataTerms<Tail, Out>
+        : T extends readonly [] ? Out : readonly [...Out, ...Extract<T[number], Term>[]]
 
 export interface Query<T extends readonly Term[] = readonly Term[]> {
     readonly terms: T
@@ -49,17 +80,35 @@ function descriptor<T extends readonly Term[]>(
     })
 }
 
-export function query<const T extends readonly Term[]>(...terms: T): Query<T> {
+export function query<const T extends readonly Term[]>(...terms: T): Query<T>
+export function query<const T extends readonly Part[]>(...parts: T): Query<DataTerms<T>>
+export function query(...parts: Part[]): Query {
+    const terms: Term[] = []
+    const data = new Set<ComponentType>()
     const required = new Set<ComponentType>()
-    for (const term of terms) {
-        if (term === entity) continue
-        const type = "write" in term ? term.write : term
-        layout(type)
-        if (required.has(type)) throw new TypeError("Duplicate component in query")
-        required.add(type)
+    const excluded: ComponentType[] = []
+    const changes: ChangeFilter[] = []
+    for (const part of parts) {
+        if (part === entity) {
+            terms.push(part)
+        } else if (filterKind in part) {
+            const kind = part[filterKind]
+            if (kind === "with") required.add(part.type)
+            else if (kind === "without") excluded.push(part.type)
+            else changes.push(Object.freeze({ kind, type: part.type }))
+        } else {
+            const type = "write" in part ? part.write : part
+            layout(type)
+            if (data.has(type)) throw new TypeError("Duplicate component in query")
+            data.add(type)
+            required.add(type)
+            terms.push(part)
+        }
     }
-    return descriptor(Object.freeze(terms), [...required], [])
+    return descriptor(Object.freeze(terms), [...required], excluded, changes)
 }
+
+export const Query = query
 
 type Row<T extends readonly Term[]> = { [K in keyof T]: Item<T[K]> }
 export type Rows<Q extends Query> = Iterable<Row<Q["terms"]>>
@@ -71,6 +120,7 @@ export type Remote = { readonly url: string; readonly name: string }
 interface Definition<R> {
     readonly id: object
     readonly queries: readonly Query[]
+    readonly names?: readonly string[]
     readonly run: Callback<R>
     readonly predecessors: readonly object[]
     readonly successors: readonly object[]
@@ -100,14 +150,42 @@ function configure<R>(spec: Definition<R>): System<R> {
     })
 }
 
-/** Each query supplies one iterable, including when there are no matching entities. */
+function isQuery(value: unknown): value is Query {
+    if (!value || typeof value !== "object") return false
+    const q = value as Partial<Query>
+    return Array.isArray(q.terms) && Array.isArray(q.required) && Array.isArray(q.excluded) && Array.isArray(q.changes)
+}
+
+/** Bind each named query to an iterable with its own inferred row type. */
+export function system<const Q extends Record<string, Query>, R>(
+    queries: Q, run: (rows: { readonly [K in keyof Q]: Rows<Q[K]> }) => R,
+): System<R>
+/** Each positional query supplies one iterable, even when there are no matching entities. */
 export function system<const Q extends readonly Query[], R>(
     ...args: [...Q, (...rows: Arguments<Q>) => R]
-): System<R> {
-    const run = args.pop()
-    if (typeof run !== "function") throw new TypeError("Expected a system callback")
+): System<R>
+export function system<R>(...args: unknown[]): System<R> {
+    const callback = args.pop()
+    if (typeof callback !== "function") throw new TypeError("Expected a system callback")
+
+    // Normalize once at declaration time. The scheduler always sees the full
+    // query list, and only the callback boundary needs to know the names.
+    let names: readonly string[] | undefined
+    let run = callback as Callback<R>
+    if (args.length === 1 && !isQuery(args[0])) {
+        const input = args[0]
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+            throw new TypeError("Expected a query or a named query object")
+        }
+        const entries = Object.entries(input)
+        const keys = Object.freeze(entries.map(([key]) => key))
+        names = keys
+        args = entries.map(([, q]) => q)
+        run = (...rows) => callback(Object.fromEntries(keys.map((key, i) => [key, rows[i]])))
+    }
+    if (!args.every(isQuery)) throw new TypeError("Expected a query for each system parameter")
     return configure({
-        id: Object.freeze({}), queries: Object.freeze(args as Query[]), run: run as Callback<R>,
+        id: Object.freeze({}), queries: Object.freeze(args), names, run,
         predecessors: Object.freeze([]), successors: Object.freeze([]),
     })
 }

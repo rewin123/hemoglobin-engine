@@ -1,7 +1,12 @@
 import type { ComponentType, Data } from "./component.js"
 import type { Batch, Remote } from "./system.js"
 
-export type Request = { remote: Remote; schemas: ComponentType["schema"][]; batches: Batch[] }
+export type Request = {
+    remote: Remote
+    schemas: ComponentType["schema"][]
+    batches: Batch[]
+    names?: readonly string[]
+}
 export type Response = { changes: [number, Map<number, Data>][] } | { error: string }
 type Thread = Worker | import("node:worker_threads").Worker
 type Slot = { thread: Thread; pending?: { resolve(value: Response): void; reject(reason: unknown): void } }

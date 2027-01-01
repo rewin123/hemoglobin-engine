@@ -7,29 +7,29 @@
 ## Запуск готового пакета
 
 Установи локальный архив в проект с ES-модулями. У пакета нет зависимостей
-времени выполнения. Blood для запуска не требуется.
+времени выполнения. Для запуска достаточно обычного JavaScript или
+TypeScript. Декораторы, плагины компилятора и отдельный сборщик не нужны.
 
 ```sh
-npm install ./hemoglobin-engine-0.3.0.tgz
+npm install ./hemoglobin-engine-0.4.0.tgz
 ```
 
 ```ts
-import { component, createWorld, i32, mut, query, system } from "hemoglobin-engine"
+import { Mut, Query, Without, component, createWorld, i32, system } from "hemoglobin-engine"
 
 const Health = component({ hp: i32 })
 const Regen = component({ amount: i32 })
 const Frozen = component({})
 
-const heal = system(
-    query(mut(Health), Regen).without(Frozen),
-    query(Health),
-    (heroes, all) => {
-        for (const [health, regen] of heroes) health.hp += regen.amount
-        let total = 0
-        for (const [health] of all) total += health.hp
-        return total
-    },
-)
+const heal = system({
+    heroes: Query(Mut(Health), Regen, Without(Frozen)),
+    all: Query(Health),
+}, ({ heroes, all }) => {
+    for (const [health, regen] of heroes) health.hp += regen.amount
+    let total = 0
+    for (const [health] of all) total += health.hp
+    return total
+})
 
 const world = await createWorld()
 try {
@@ -66,7 +66,7 @@ try {
 Объявляй тип один раз и используй ту же функцию в системах и при создании
 сущностей. Два вызова `component` дают разные типы даже с одинаковыми полями.
 `component({})` создаёт метку. Например, `Frozen({})` можно проверить через
-`.with(Frozen)` или `.without(Frozen)`.
+`With(Frozen)` или `Without(Frozen)` в списке аргументов `Query`.
 
 | Поля | Тип TS | Значения |
 |---|---|---|
@@ -95,18 +95,39 @@ try {
 
 ## Запросы и системы
 
-- `system(...queries, callback)` передаёт по одному итерируемому набору на
-  каждый запрос. Движок не задаёт предел числа запросов и компонентов в строке.
-  Вызов `world.runSystem(s)` выполняет функцию один раз и возвращает её
-  результат, даже когда выборки пусты.
-- Запрос `query(entity, mut(Health), Regen).with(Player).without(Frozen)`
-  возвращает строки `[e, health, regen]`. Импортируй `entity` вместе с `query`.
-  Все перечисленные компоненты должны присутствовать. Для каждого фильтра
-  можно перечислить несколько типов. Повтор одного типа в данных запроса
-  вызывает ошибку.
-- Запись разрешена для `mut`. Запросы в одной системе видят изменения при
-  следующем чтении того же компонента. Уже выданные снимки для чтения
-  не меняются. Обходить выборку можно несколько раз в пределах вызова.
+Передай в `system` объект с запросами. Обработчик получит объект с теми же
+именами, а за каждым именем будет итерируемая выборка. В примере выше
+`heroes` даёт пары `[health, regen]`, а `all` даёт строки `[health]`.
+Поля можно извлекать в любом порядке. Для одного запроса достаточно передать
+его первым аргументом.
+
+```ts
+import { Mut, Query, component, f64, system } from "hemoglobin-engine"
+
+const Position = component({ x: f64, y: f64 })
+const Velocity = component({ dx: f64, dy: f64 })
+
+const movement = system(Query(Mut(Position), Velocity), movers => {
+    for (const [pos, vel] of movers) {
+        pos.x += vel.dx
+        pos.y += vel.dy
+    }
+})
+```
+
+- `world.runSystem(s)` вызывает функцию один раз и возвращает её результат,
+  даже когда выборки пусты. Число запросов и компонентов в строке задаёт игра.
+- `Query(Entity, Mut(Health), Regen, With(Player), Without(Frozen))`
+  возвращает строки `[e, health, regen]`. Порядок столбцов задают аргументы
+  с данными. Фильтры можно располагать между ними. Повтор одного типа в
+  столбцах данных вызывает ошибку.
+- `Mut(T)` разрешает запись. Компонент `T` без маркера доступен только для чтения.
+  Запросы в одной системе видят изменения при следующем чтении того же
+  компонента. Уже выданные снимки для чтения сохраняют прежнее значение.
+  Обходить выборку можно несколько раз в пределах вызова.
+- Прежние имена `query`, `mut`, `entity`, цепочки фильтров и позиционная
+  запись `system(q1, q2, (first, second) => …)` продолжают работать.
+  Например, `query(entity).changed(Health)` эквивалентен `Query(Entity, Changed(Health))`.
 - Структурные изменения, закрытие мира и вложенный запуск в том же мире
   запрещены во время системы. Для удаления собери сущности в массив,
   верни его из системы и вызови `despawn` после `runSystem`.
@@ -118,19 +139,18 @@ try {
 ## Фильтры изменений
 
 ```ts
-import { component, entity, i32, query, system } from "hemoglobin-engine"
+import { Added, Changed, Entity, Mut, Query, Removed, component, i32, system } from "hemoglobin-engine"
 
 const Health = component({ hp: i32 })
-const watch = system(
-    query(entity).added(Health),
-    query(Health).changed(Health),
-    query(entity).removed(Health),
-    (joined, updates, lost) => {
-        for (const [e] of joined) console.log("added", e.index)
-        for (const [health] of updates) console.log("hp", health.hp)
-        for (const [e] of lost) console.log("removed", e.index)
-    },
-)
+const update = system({
+    added: Query(Entity, Added(Health)),
+    removed: Query(Entity, Removed(Health)),
+    changed: Query(Mut(Health), Changed(Health)),
+}, ({ added, removed, changed }) => {
+    for (const [e] of added) console.log("added", e.index)
+    for (const [e] of removed) console.log("removed", e.index)
+    for (const [health] of changed) health.hp += 10
+})
 ```
 
 В [готовом примере](examples/changes.ts) одна и та же система вызывается
@@ -140,19 +160,18 @@ const watch = system(
 `world.clearTrackers()` после загрузки сцены, чтобы пропустить начальные события
 сразу для всех систем.
 
-- `.added(T)` выбирает новые компоненты, включая добавленные при `spawn`.
-  `.changed(T)` учитывает также замены через `insert` и каждую выданную
-  строку с `mut(T)`, даже если значение осталось прежним.
-- `.removed(T)` выбирает живые сущности после снятия компонента. Повторное
+- `Added(T)` выбирает новые компоненты, включая добавленные при `spawn`.
+  `Changed(T)` учитывает также замены через `insert` и каждую выданную
+  строку с `Mut(T)`, даже если значение осталось прежним.
+- `Removed(T)` выбирает живые сущности после снятия компонента. Повторное
   добавление сбрасывает отметку удаления. Уничтожение сущности очищает её историю.
-- Методы принимают несколько типов и сочетаются с `.with` и `.without`.
-  Все условия должны выполняться одновременно. Фильтры сохраняют форму строки.
-  Например, `query(entity).changed(Health)` возвращает `[e]`.
-  Для доступа к здоровью напиши `query(entity, Health).changed(Health)`
-  или `query(entity, mut(Health)).changed(Health)`.
+- Все условия должны выполняться одновременно. Для нескольких типов укажи
+  несколько маркеров, например `Query(Entity, Changed(Health), With(Player))`.
+  Результат содержит только `[e]`. Для чтения здоровья укажи
+  `Query(Entity, Health, Changed(Health))`, для записи — `Query(Entity, Mut(Health), Changed(Health))`.
 - Отбор выполняется в WASM до вызова системы. Worker получает только
-  запрошенные столбцы. Для `.changed(T)` планировщик учитывает конфликт
-  с `mut(T)`. Свяжи наблюдателя с писателем через `.after(writer)`,
+  запрошенные столбцы. Для `Changed(T)` планировщик учитывает конфликт
+  с `Mut(T)`. Свяжи наблюдателя с писателем через `.after(writer)`,
   чтобы видеть его изменения в том же проходе.
 
 ## Schedule
@@ -164,30 +183,33 @@ const watch = system(
 
 ```ts
 // systems.ts
-import { component, i32, mut, query, system } from "hemoglobin-engine"
+import { Mut, Query, component, i32, system } from "hemoglobin-engine"
 
 export const Health = component({ hp: i32 })
 export const Energy = component({ amount: i32 })
 export const Regen = component({ amount: i32 })
 
-export const heal = system(query(mut(Health), Regen), rows => {
-    for (const [hp, regen] of rows) hp.hp += regen.amount
+export const heal = system({
+    heroes: Query(Mut(Health), Regen),
+}, ({ heroes }) => {
+    for (const [hp, regen] of heroes) hp.hp += regen.amount
 }).inWorker(import.meta.url, "heal")
 
-export const recharge = system(query(mut(Energy), Regen), rows => {
+export const recharge = system(Query(Mut(Energy), Regen), rows => {
     for (const [energy, regen] of rows) energy.amount += regen.amount
 }).inWorker(import.meta.url, "recharge")
 ```
 
 ```ts
 // main.ts
-import { createWorld, Schedule, query, system } from "hemoglobin-engine"
+import { Changed, Query, Schedule, createWorld, system } from "hemoglobin-engine"
 import { Health, Energy, Regen, heal, recharge } from "./systems.js"
 
 const world = await createWorld()
 try {
     world.spawn(Health({ hp: 80 }), Energy({ amount: 10 }), Regen({ amount: 5 }))
-    const report = system(query(Health, Energy), rows => {
+    world.clearTrackers()
+    const report = system(Query(Health, Energy, Changed(Health)), rows => {
         for (const [health, energy] of rows) console.log(health.hp, energy.amount)
     })
     const schedule = new Schedule()
@@ -212,8 +234,8 @@ try {
 - `new Schedule(n)` ограничивает число одновременно выполняющихся систем.
   По умолчанию берётся `navigator.hardwareConcurrency`, минимум два места.
   Для последовательного запуска используй `new Schedule(1)`.
-- Два чтения одного типа совместимы. `mut` исключает одновременное чтение или
-  запись этого типа во всех запросах. `with` и `without` проверяют только наличие.
+- Два чтения одного типа совместимы. `Mut` исключает одновременное чтение или
+  запись этого типа во всех запросах. `With` и `Without` проверяют только наличие.
   Порядок гарантируют только `before` и `after`. Методы можно соединять в цепочки.
   Цикл, отсутствующая система или повтор обнаруживаются до запуска.
 - Во время `run` используй объявленные запросы. Получить компонент через

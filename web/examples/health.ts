@@ -1,19 +1,18 @@
-import { component, createWorld, i32, mut, query, system } from "hemoglobin-engine"
+import { Mut, Query, Without, component, createWorld, i32, system } from "hemoglobin-engine"
 
 const Health = component({ hp: i32 })
 const Regen = component({ amount: i32 })
 const Frozen = component({})
 
-const heal = system(
-    query(mut(Health), Regen).without(Frozen),
-    query(Health),
-    (heroes, all) => {
-        for (const [health, regen] of heroes) health.hp += regen.amount
-        let total = 0
-        for (const [health] of all) total += health.hp
-        return total
-    },
-)
+const heal = system({
+    heroes: Query(Mut(Health), Regen, Without(Frozen)),
+    all: Query(Health),
+}, ({ heroes, all }) => {
+    for (const [health, regen] of heroes) health.hp += regen.amount
+    let total = 0
+    for (const [health] of all) total += health.hp
+    return total
+})
 
 const world = await createWorld()
 try {

@@ -7,7 +7,10 @@ import { WorkerPool } from "./pool.js"
 export { component, i32, u32, i64, u64, f32, f64, bool } from "./component.js"
 export type { Component, ComponentData, ComponentType, ComponentValue } from "./component.js"
 export type { WasmSource } from "./wasm.js"
-export { entity, mut, query, system, type Entity, type Query, type Rows, type System } from "./system.js"
+export {
+    Entity, Mut, Query, With, Without, Added, Changed, Removed,
+    entity, mut, query, system, type QueryFilter, type Rows, type System,
+} from "./system.js"
 export { Schedule } from "./schedule.js"
 
 export class World {
@@ -128,13 +131,13 @@ export class World {
     }
 
     async #execute(job: System) {
-        const { queries, run, remote } = job[definition]
+        const { queries, names, run, remote } = job[definition]
         const frame = new Frame([], this.#entities)
         try {
             const batches = queries.map(q => this.#batch(q, frame, job[definition].id))
             if (remote) {
                 const schemas = frame.types.map(type => type.schema)
-                const result = await this.#workers.run({ remote, schemas, batches })
+                const result = await this.#workers.run({ remote, schemas, batches, names })
                 if ("error" in result) throw new Error(result.error)
                 for (const [type, rows] of result.changes) frame.changes.set(frame.types[type], rows)
             } else {

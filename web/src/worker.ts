@@ -2,12 +2,15 @@ import { component } from "./component.js"
 import { definition, entity, Frame, type System } from "./system.js"
 import type { Request, Response } from "./pool.js"
 
-async function run({ remote, schemas, batches }: Request): Promise<Response> {
+async function run({ remote, schemas, batches, names }: Request): Promise<Response> {
     try {
         const job: System = (await import(remote.url))[remote.name]
         const spec = job?.[definition]
         if (!spec) throw new TypeError("Expected exported system " + remote.name)
         // Reject accidental selection of an export with a different signature.
+        if (JSON.stringify(spec.names) !== JSON.stringify(names)) {
+            throw new TypeError("Mismatched worker query names for " + remote.name)
+        }
         if (spec.queries.length !== batches.length || spec.queries.some((q, i) => {
             const { columns } = batches[i]
             return columns.length !== q.terms.length || q.terms.some((term, j) => {

@@ -1,16 +1,15 @@
-import { component, createWorld, entity, i32, query, system } from "hemoglobin-engine"
+import { Added, Changed, Entity, Query, Removed, component, createWorld, i32, system } from "hemoglobin-engine"
 
 const Health = component({ hp: i32 })
-const watch = system(
-    query(entity).added(Health),
-    query(Health).changed(Health),
-    query(entity).removed(Health),
-    (joined, updates, lost) => ({
-        added: [...joined].length,
-        hp: [...updates].map(([health]) => health.hp),
-        removed: [...lost].length,
-    }),
-)
+const watch = system({
+    added: Query(Entity, Added(Health)),
+    changed: Query(Health, Changed(Health)),
+    removed: Query(Entity, Removed(Health)),
+}, ({ added, changed, removed }) => ({
+    added: [...added].length,
+    hp: [...changed].map(([health]) => health.hp),
+    removed: [...removed].length,
+}))
 
 const world = await createWorld()
 try {
