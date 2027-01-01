@@ -1,12 +1,19 @@
-# Bevy ECS в браузерном тесте полёта
+# Bevy ECS in the browser flight benchmark
 
-Система [fly](src/lib.rs) обновляет три координаты каждой птицы за один вызов `World::run_system_with(id, dt)`. Это вариант `run_system` с входным параметром `f32`. Мир, сущности и зарегистрированная система сохраняются между вызовами. Поворот, масштаб и скорость остаются прежними.
+The [fly system](src/lib.rs) updates all three coordinates of every bird
+in a single call to `World::run_system_with(id, dt)`. This variant of
+`run_system` accepts an `f32` input. The world, entities, and registered
+system persist between calls. Rotation, scale, and velocity stay unchanged.
 
-## Сборка и проверка
+## Build and verify
 
-Проверено с Rust 1.101.0 и `bevy_ecs` 0.20.1 с обычными возможностями по умолчанию. Цель `wasm32-unknown-unknown`. В [Cargo.toml](Cargo.toml) задан профиль release с `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` и `strip = "symbols"`. Дополнительные `RUSTFLAGS` не требуются.
+Tested with Rust 1.101.0 and `bevy_ecs` 0.20.1 with default features,
+targeting `wasm32-unknown-unknown`. The release profile in
+[Cargo.toml](Cargo.toml) sets `opt-level = 3`, `lto = "fat"`,
+`codegen-units = 1`, `panic = "abort"`, and `strip = "symbols"`.
+No extra `RUSTFLAGS` are required.
 
-Из каталога `benchmarks/showcase/bevy-wasm` выполните команды ниже.
+Run these commands from `benchmarks/showcase/bevy-wasm`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -16,13 +23,25 @@ wasm="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/bevy_flight.wasm"
 node verify.mjs "$wasm"
 ```
 
-Для [браузерного замера](../../../web/examples/showcase/bench.js) разместите полученный файл рядом с демонстрацией в `web/examples/showcase/vendor/bevy.wasm`. Модуль не имеет импортов. Обвязка wasm-bindgen для запуска не требуется.
+For the [browser benchmark](../../../web/examples/showcase/bench.js),
+place the output alongside the demo at `web/examples/showcase/vendor/bevy.wasm`.
+The module has no imports and runs without wasm-bindgen glue code.
 
 ## ABI
 
-1. Создайте экземпляр через `new WebAssembly.Instance(module, {})`. Вызовите `ptr = exports.init(count) >>> 0`.
-2. В `new Float32Array(exports.memory.buffer, ptr, 13 * count)` запишите подряд все Transform по 10 значений `x y z qx qy qz qw sx sy sz`, затем все LinearVelocity по 3 значения `x y z` в том же порядке сущностей.
-3. Вызовите `exports.setup()` для создания мира. Для разогрева и каждого измеряемого шага вызывайте только `exports.step(Math.fround(1 / 60))`.
-4. Вне замера вызовите `exports.readback()` и создайте новый `Float32Array` по тому же адресу. Память может вырасти при создании мира. Первые три значения каждой записи Transform содержат текущие координаты из мира в исходном порядке.
+1. Instantiate the module with `new WebAssembly.Instance(module, {})`.
+   Call `ptr = exports.init(count) >>> 0`.
+2. Create `new Float32Array(exports.memory.buffer, ptr, 13 * count)`.
+   Write all `Transform` rows first, each containing ten values
+   `x y z qx qy qz qw sx sy sz`. Then write all `LinearVelocity` rows,
+   each containing three values `x y z`, in the same entity order.
+3. Call `exports.setup()` to create the world. For warm-up and each timed
+   step, call only `exports.step(Math.fround(1 / 60))`.
+4. Outside the timed region, call `exports.readback()` and create a fresh
+   `Float32Array` at the same address. Memory may grow during world creation.
+   The first three values in each `Transform` row hold the current world
+   coordinates in the original entity order.
 
-Повторный `init` сбрасывает мир и может вернуть другой адрес. `verify.mjs` проверяет отсутствие импортов и результаты для 0, 1, 100 000 и 3 строк с несколькими значениями шага.
+Calling `init` again resets the world and may return a different address.
+`verify.mjs` checks that the module has no imports and verifies the results
+for 0, 1, 100,000, and 3 rows with several time steps.

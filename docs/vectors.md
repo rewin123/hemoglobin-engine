@@ -1,8 +1,7 @@
-# Векторы Blood и SIMD
+# Blood vectors and SIMD
 
-За один такт корабль перемещается на `velocity × dt`. Для вектора позиции и
-скорости достаточно двух операций. Целочисленные векторы подходят для адресации
-кубиков на карте.
+A ship moves by `velocity × dt` each tick. Updating its position takes two
+vector operations. Integer vectors can address blocks on a map.
 
 ```blood
 let origin = hb.Vec3.new(1.0, 0.0, -1.0)
@@ -15,25 +14,25 @@ let index = cell.dot(hb.Vec3i.new(1, 16, 256))
 assert index == 801
 ```
 
-[Пример с параметром ширины карты](../examples/vectors.blood) запускается
-командой `blood run hb.vectors_example.main -- 16`.
-Для [TypeScript, JavaScript и браузерного компилятора](vectors-ts.md) есть отдельные примеры.
+Run the [example with a map width argument](../examples/vectors.blood)
+with `blood run hb.vectors_example.main -- 16`.
+See the separate [TypeScript, JavaScript, and browser compiler examples](vectors-ts.md).
 
-## Хранение и типы
+## Storage and types
 
-| Поля | Координаты `f32` | Координаты `i32` | Размер |
+| Fields | `f32` coordinates | `i32` coordinates | Size |
 |---|---|---|---|
-| `x, y` | `Vec2` | `Vec2i` | 8 байт |
-| `x, y, z` | `Vec3` | `Vec3i` | 12 байт |
-| `x, y, z, w` | `Vec4` | `Vec4i` | 16 байт |
+| `x, y` | `Vec2` | `Vec2i` | 8 bytes |
+| `x, y, z` | `Vec3` | `Vec3i` | 12 bytes |
+| `x, y, z, w` | `Vec4` | `Vec4i` | 16 bytes |
 
-У всех шести типов есть `new` с полным набором координат. В записи
-`hb.Vec3 { y: 1.0 }` пропущенные координаты заполняются нулями.
-Целочисленные типы поддерживают равенство и хеширование.
+All six types have a `new` constructor that takes every coordinate.
+A literal such as `hb.Vec3 { y: 1.0 }` fills omitted coordinates with zeros.
+Integer vectors support equality and hashing.
 
-Вектор может быть отдельным компонентом ECS и полем другого компонента.
-В следующем примере `Vec3` хранит смещение независимо от `Transform.translation`
-и `LinearVelocity`, хотя все три значения содержат по три числа.
+A vector can serve as an ECS component or as a field of another component.
+Here, `Vec3` stores an offset independently of `Transform.translation` and
+`LinearVelocity`, even though all three values contain three numbers each.
 
 ```blood
 let world = hb.World.new()
@@ -47,41 +46,40 @@ let .Some(offset) = world.get<hb.Vec3>(e) else { return }
 assert offset.y == 1.0
 ```
 
-## Операции
+## Operations
 
-| Вызов | Результат |
+| Call | Result |
 |---|---|
-| `a.add(b)`, `a.sub(b)`, `a.mul(b)` | Покомпонентное сложение, вычитание и умножение |
-| `a.scale(k)` | Вектор, умноженный на число того же типа, что координаты |
-| `a.dot(b)` | Скалярное произведение |
-| `a.cross(b)` | Векторное произведение для `Vec3` и `Vec3i` |
-| `a.div(b)` | Покомпонентное деление для векторов `f32` |
-| `a.length_squared()`, `a.length()` | Квадрат длины и длина для векторов `f32` |
+| `a.add(b)`, `a.sub(b)`, `a.mul(b)` | Component-wise addition, subtraction, and multiplication |
+| `a.scale(k)` | A vector scaled by a scalar of the coordinate type |
+| `a.dot(b)` | Dot product |
+| `a.cross(b)` | Cross product for `Vec3` and `Vec3i` |
+| `a.div(b)` | Component-wise division for `f32` vectors |
+| `a.length_squared()`, `a.length()` | Squared length and length for `f32` vectors |
 
-Операции возвращают новые значения. Для `i32` арифметика выполняется по модулю
-2³², включая промежуточные произведения и сумму в `dot`. Например,
-`Vec2i.new(2147483647, 2147483647).dot(Vec2i.new(1, 1))` даёт `-2`.
-Для `f32` произведения округляются до одинарной точности и складываются
-слева направо. В сумму входят только координаты вектора, поэтому
-`dot((-0, -0), (1, 1))` сохраняет отрицательный ноль.
+Operations return new values. Integer arithmetic wraps modulo 2³², including
+the intermediate products and sum in `dot`. For example,
+`Vec2i.new(2147483647, 2147483647).dot(Vec2i.new(1, 1))` returns `-2`.
+For `f32`, products round to single precision and accumulate from left
+to right. The sum includes only the vector's coordinates, so
+`dot((-0, -0), (1, 1))` preserves negative zero.
 
-## Как проверить SIMD
+## Verifying SIMD
 
-[Реализация](../src/systems/vectors.blood) использует `std.simd.f32x4`
-и `std.simd.i32x4` через трейты `FloatVector` и `IntVector`. При загрузке в
-четырёхэлементный регистр свободные позиции заполняются нулями. При сохранении
-записываются только поля вектора. Это сохраняет размер `Transform` в 40 байт
-и [`GlobalTransform`](showcase/hierarchy.md) в 48 байт. Параллельно обрабатываются
-координаты одного вектора. Фактический выигрыш по времени зависит от нагрузки
-и стоимости упаковки.
+The [implementation](../src/systems/vectors.blood) uses `std.simd.f32x4` and
+`std.simd.i32x4` through the `FloatVector` and `IntVector` traits. Loading a
+vector into a four-lane register fills unused lanes with zeros. Stores write
+only the vector's fields. This keeps `Transform` at 40 bytes and
+[`GlobalTransform`](showcase/hierarchy.md) at 48 bytes. SIMD processes the
+coordinates of a single vector in parallel. The actual speedup depends on
+the workload and the cost of packing the lanes.
 
-В [линейном движении](../src/systems/transform.blood) используются `scale`,
-`add` и `length`. При расчёте мировой матрицы каждая ось умножается на
-соответствующую координату, затем результаты складываются. Те же операции
-доступны игровым системам.
+[Linear motion](../src/systems/transform.blood) uses `scale`, `add`, and
+`length`. The world matrix calculation multiplies each axis by the corresponding
+coordinate and adds the results. Game systems can use the same operations.
 
-На Linux x86-64 с Blood 0.0.28 инструкции удобно посмотреть в двух функциях
-примера. Для этой команды выбрана архитектура x86-64-v3.
+On x86-64 Linux with Blood 0.0.28, inspect the instructions in two example
+functions with the following command. It targets x86-64-v3.
 
 ```sh
 BLOOD_CPU=x86-64-v3 blood build hb.vectors_example.main --release --symbols -o /tmp/hb-vectors
@@ -90,18 +88,17 @@ objdump -d /tmp/hb-vectors |
     grep -E 'advance|linear_index|vmulps|vaddps|vpmulld|vpaddd'
 ```
 
-В проверенной сборке `advance` содержит `vmulps` и `vaddps`, а
-`linear_index` содержит `vpmulld` и `vpaddd`. На других архитектурах и
-при других настройках оптимизации компилятор может выбрать другие инструкции.
+In the tested build, `advance` contains `vmulps` and `vaddps`, and
+`linear_index` contains `vpmulld` and `vpaddd`. Different architectures or
+optimization settings may produce other instructions.
 
-Браузерная сборка `hb.wasm` требует WebAssembly SIMD128. После `npm run build`
-в каталоге `web` инструкциями `f32x4.mul` и `f32x4.add` можно проверить
-применение SIMD к перемещению. Команда выполняется из корня репозитория
-при наличии `llvm-objdump` в PATH.
+The browser build of `hb.wasm` requires WebAssembly SIMD128. After running
+`npm run build` in `web`, look for `f32x4.mul` and `f32x4.add` in the movement
+code. Run this command from the repository root with `llvm-objdump` on PATH.
 
 ```sh
 llvm-objdump -d web/dist/hb.wasm | grep -E 'f32x4\.(mul|add)'
 ```
 
-[Тесты](../src/systems/vectors_tests.blood) проверяют размеры, порядок координат,
-знак нуля, переполнение и независимость пулов ECS. Их запускает `blood test`.
+Run `blood test` to check [vector sizes, coordinate order, signed zero,
+overflow, and ECS pool isolation](../src/systems/vectors_tests.blood).

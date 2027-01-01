@@ -1,113 +1,99 @@
-# Принципы Hemoglobin Engine
+# Hemoglobin Engine principles
 
-Эти принципы помогают проектировать API и проверять изменения. Текущие возможности
-движка описаны в [README](README.md). Редактор пока остаётся целью.
+Use these principles to design APIs and review changes. The [README](README.md) describes current capabilities.
+A full editor remains a goal.
 
-## 1. Удобство кода
+## 1. Make game code easy to write
 
-Начинаем с короткого примера со стороны автора игры. По нему должно быть понятно,
-как создать мир, добавить сущность, задать поведение и увидеть результат.
-Устройство хранилища и планировщика остаётся внутри движка. Если для обычного
-действия каждый пример повторяет одну и ту же подготовку, упрощаем API.
+Start with a short example from the game developer's perspective. Show how to create a world, spawn an entity,
+define its behavior and see the result. Keep storage and scheduling details inside the engine.
+If every example repeats the same setup for a routine operation, simplify the API.
 
-## 2. Нативная интеграция с JavaScript и TypeScript
+## 2. Integrate directly with JavaScript and TypeScript
 
-Веб-пример должен запускаться из обычного браузерного ES-модуля. Для JavaScript
-даём прямой импорт без обязательного фреймворка и сборщика, для TypeScript —
-типы и автодополнение для того же API. Загрузку WebAssembly и работу с указателями
-берёт на себя адаптер. Симуляция остаётся общей с нативной сборкой.
+A web example should run as a plain browser ES module. Offer direct imports in JavaScript without requiring a framework or bundler.
+Give TypeScript users types and autocomplete for the same API.
+The adapter handles WebAssembly loading and pointers. Share simulation code with the native build.
 
-Проверяем интеграцию на реальной сцене. Например, браузерный код запускает мир,
-передаёт ввод и рисует кадр на Canvas. Данные кадра передаём пакетно, без отдельного
-вызова через границу JS и Blood для каждой сущности.
+Test the integration in a real scene. For example, let browser code run the world, pass input and draw a frame on Canvas.
+Batch frame data to avoid a separate JS to Blood call for each entity.
 
-## 3. Производительность
+## 3. Measure performance
 
-Для оптимизации выбираем воспроизводимую сцену и измеряем её до и после изменения
-в одинаковых условиях. Для системы движения полезны время такта, число выделений
-памяти и доля движущихся сущностей. Для веба отдельно учитываем передачу данных.
-Если более сложное решение не даёт измеримого выигрыша, оставляем простое.
+Choose a reproducible scene and measure it under the same conditions before and after optimization.
+For movement, useful metrics include tick time, allocation count and the fraction of entities moving.
+Measure web data transfers separately. Keep the simpler solution unless the more complex one yields a measurable gain.
 
-## 4. Самодокументируемость
+## 4. Make the code self-documenting
 
-Имена, типы и сигнатуры показывают, что функция читает, что меняет и как сообщает
-об ошибке. В комментариях `///` фиксируем то, чего нельзя узнать из сигнатуры.
-Например, `Velocity` задаёт смещение за такт, а идентификатор сущности действует
-только в своём мире. При изменении контракта обновляем пример в том же коммите.
+Use names, types and signatures to explain what a function reads, what it changes and how it reports errors.
+Reserve `///` comments for information the signature cannot express. For instance, `Velocity` specifies displacement per tick,
+and an entity ID is valid only in its own world. Update the example in the same commit as a contract change.
 
-## 5. Редактор
+## 5. Share the world model with the editor
 
-Редактор и игра используют одну модель мира и одни операции над компонентами.
-Изменение скорости в инспекторе проходит через те же проверки, что и вызов
-из игрового кода. Для редактируемых данных описываем поля, единицы и ограничения
-там, где определён компонент. Симуляция и тесты запускаются без окна и редактора.
+The game and editor should use the same world model and component operations.
+A velocity edit in the inspector must pass the same checks as a change from game code.
+Describe editable fields, units and constraints alongside the component definition.
+Simulations and tests must run without a window or editor.
 
-## 6. Параллелизуемость
+## 6. Support parallel execution
 
-Система явно перечисляет данные, которые читает и изменяет. Например,
-[`movement`](src/systems/motion.blood) читает скорости и меняет позиции. Одновременно можно
-считать статистику скоростей. Чтение итоговых позиций для отрисовки должно
-дождаться окончания движения.
+A system explicitly declares what it reads and writes.
+For example, [`movement`](src/systems/motion.blood) reads velocities and updates positions.
+Another system may compute velocity statistics at the same time.
+A renderer that needs the resulting positions must wait for movement to finish.
 
-Порядок добавления систем в расписание не задаёт зависимость. Если системе
-нужен результат другой, явно связываем их через `after` или `before`.
-Собираем доступы из всех запросов. Совместное чтение разрешаем, запись
-исключает пересечение с любым доступом к значениям того же типа. После
-каждого завершения сразу даём свободному потоку следующую совместимую задачу.
+Adding systems to a schedule in a particular order creates no dependency.
+If a system needs another's result, connect them through `after` or `before`.
+Collect accesses from every query. Allow concurrent reads and exclude all other access to values of a type being written.
+As soon as a task finishes, give the available worker another compatible task.
 
-Учитываем также общие ресурсы и порядок событий. Для создания и удаления сущностей
-определяем момент, когда изменения становятся видны другим системам.
-Последовательный режим служит эталоном для проверки параллельного выполнения
-детерминированных систем.
+Account for shared resources and event order. Define when entity creation and removal become visible to other systems.
+Use sequential execution as a reference when checking deterministic systems running in parallel.
 
-## 7. Полнота функционала
+## 7. Cover complete workflows
 
-Для каждой возможности определяем, какой сценарий пользователь сможет пройти
-от начала до конца. Для компонента скорости это добавление, чтение, изменение,
-снятие без удаления сущности и очистка при её удалении. Учитываем ошибки
-и поведение на заявленных платформах. В документации явно отмечаем, какие
-части сценария ещё недоступны.
+For each feature, specify what users can do from start to finish.
+For velocity, cover adding, reading, changing and removing the component while keeping the entity alive,
+then cleaning it up when the entity is destroyed. Consider errors and behavior on every supported platform.
+Document any parts of the workflow that remain unavailable.
 
-## 8. Тесты по риску
+## 8. Test according to risk
 
-Тест защищает конкретное поведение. В первую очередь проверяем инварианты ECS,
-границы между подсистемами и регрессии. Пример важного инварианта —
-после удаления сущности её старый идентификатор не может изменить новую сущность.
-Для веба проверяем загрузку и обмен данными в браузере, для параллельных систем —
-результат при разных вариантах выполнения.
+Each test protects a specific behavior. Prioritize ECS invariants, subsystem boundaries and regressions.
+For example, a stale ID must never modify a new entity after the original one has been removed.
+For the web, test loading and data exchange in a browser.
+For parallel systems, check results under different execution orders.
 
-Не задаём целевой процент покрытия. Если сценарий уже проверен через публичный API,
-отдельный тест на каждую внутреннюю функцию нужен лишь при самостоятельном риске.
+We set no coverage percentage target. When the public API already exercises a scenario,
+test an internal function separately only if it carries a distinct risk.
 
-## 9. По возможности использовать `trait`
+## 9. Prefer small Blood traits where appropriate
 
-Общие операции и точки расширения описываем через небольшие трейты Blood.
-Игровой код подключает собственные типы через `impl` или `@derive`, без правок
-центрального списка типов. Например, `Component` описывает компонент, а `Bundle`
-задаёт способ добавить набор компонентов сущности. Системы принимают
-минимальные необходимые ограничения на типы.
+Describe shared operations and extension points with small Blood traits.
+Game code adds types through `impl` or `@derive` without editing a central type list.
+For example, `Component` describes a component and `Bundle` specifies how to add a set of components to an entity.
+Give systems only the type constraints they need.
 
-Для повторного использования поведения предпочитаем композицию и обобщённые
-функции. Конкретные типы оставляем там, где они понятнее и нет полезного
-общего контракта. Стоимость абстракций в горячих циклах проверяем замерами.
+Favor composition and generic functions for shared behavior.
+Keep concrete types where they are clearer and no useful common contract exists.
+Measure the cost of abstractions in hot loops.
 
-## 10. Число запросов определяет игра
+## 10. Let the game determine the number of queries
 
-Автор системы может перечислить сколько угодно типизированных запросов прямо
-в аргументах функции. Движок сам связывает их с миром. Для повторного использования
-запросы можно объединять в именованные наборы и вкладывать их друг в друга.
-Для каждого запроса явно видны компоненты, режим доступа и фильтры.
-Фильтры проверяют метаданные и не дают доступа к значению компонента.
-Чтение и запись запрашиваем в данных запроса отдельно, даже если этот тип
-уже указан в условии отбора.
+System authors can list any number of typed queries directly in the function arguments.
+The engine binds them to the world. For reuse, group queries into named sets and nest those sets as needed.
+Every query makes the components, access modes and filters explicit.
+Filters inspect metadata without granting access to component values.
+Declare reads and writes separately in the query data, even when a filter already names the same type.
 
-При расширении API проверяем, что следующий запрос можно добавить в игровом
-коде без новой реализации трейта в движке. Короткая запись для частого случая
-не должна задавать предел для всей системы.
+When extending the API, verify that game code can add another query without a new trait implementation in the engine.
+A shorthand for a common case must never limit the entire system.
 
-## Перед слиянием
+## Before merging
 
-- Что теперь может сделать автор игры и где это увидеть?
-- Можно ли добавить ещё один запрос в систему без изменений движка?
-- Какие ограничения остались и какие из них затрагивают веб, редактор или параллельное выполнение?
-- Какую ошибку поймает выбранная проверка? Если изменение ускоряет движок, чем это подтверждено?
+- What can a game developer do now, and where can they try it?
+- Can they add another query to a system without changing the engine?
+- Which limitations remain, and how do they affect the web, editor or parallel execution?
+- Which error will the chosen check catch? If the change improves performance, what measurements demonstrate it?

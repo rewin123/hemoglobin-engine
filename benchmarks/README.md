@@ -1,45 +1,51 @@
-# Бенчмарки
+# Benchmarks
 
-## Основной движок
+## Main engine
 
-[Движение миллиона сущностей](movement.blood) измеряется отдельно от создания мира.
-Из корня репозитория собери один бинарник для трёх вариантов.
+The [million-entity movement benchmark](movement.blood) times movement
+separately from world creation. From the repository root, build one binary
+for all three modes.
 
 ```sh
 BLOOD_CPU=native blood build hb.measure.main --release --opt 3 -o hb
 ./hb          # world.run_system(hb.movement)
-./hb --each   # тот же World с прямым обходом world.each
-./hb --group  # фиксированная Group<Position, Velocity>
+./hb --each   # The same World with direct iteration via world.each
+./hb --group  # A fixed Group<Position, Velocity>
 ```
 
-После 8 прогревочных тактов программа печатает контрольное число тактов,
-количество выделений памяти и 256 длительностей в наносекундах. Для медианы
-сравнивай одинаковые сборки, чередуя порядок запусков.
+After eight warm-up ticks, the program prints the tick count for verification,
+the allocation count, and 256 timings in nanoseconds. To compare medians, use
+the same build and alternate the order of runs.
 
-В замере до добавления `run_system` на Apple M4, Blood 0.0.28, по четыре запуска каждого режима
-(1024 такта на вариант) получились следующие результаты.
+The following measurements predate `run_system`. Each mode ran four times on
+an Apple M4 with Blood 0.0.28, for a total of 1,024 ticks per mode.
 
-| Режим | p50, мс | p95, мс | p99, мс | Выделений за измеряемые такты |
+| Mode | p50, ms | p95, ms | p99, ms | Allocations during timed ticks |
 |---|---:|---:|---:|---:|
-| World | 0,508 | 0,566 | 0,616 | 0 |
-| Group | 0,516 | 0,604 | 0,697 | 0 |
+| World | 0.508 | 0.566 | 0.616 | 0 |
+| Group | 0.516 | 0.604 | 0.697 | 0 |
 
-Оба режима используют один цикл по плотным срезам. Небольшая разница между
-ними не доказывает превосходства одного способа хранения. Стоимость регистрации,
-первого выравнивания, изменений состава и отрисовки в эти числа не входит.
+Both modes use the same loop over dense slices. The small difference does
+not establish an advantage for either storage strategy. The timings exclude
+registration, initial alignment, membership changes, and rendering.
 
-## Сравнение хранилищ
+## Storage comparison
 
-[storage](storage/README.md) — отдельный пакет Blood. В нём четыре прототипа,
-нагрузки с переменным составом, параллельный тест и обмен с JavaScript через WASM.
-[Исторические результаты](storage/results/) относятся к прототипам.
+[Storage](storage/README.md) is a standalone Blood package with four
+prototypes, workloads with changing membership, a parallel test, and data
+exchange with JavaScript through WASM. The [historical results](storage/results/)
+apply to these prototypes.
 
-## Движение в WebAssembly
+## Movement in WebAssembly
 
-Собери пакет в `web` и из корня запусти `node benchmarks/transform.mjs 1000`.
-Три мира выполняют одинаковое обновление позиций. В первом JS обходит
-динамические компоненты, во втором JS читает нативные пулы, в третьем
-`linearMotion` работает целиком в Blood. Во всех вариантах одинаковые поля,
-скорости и шаг 0,25 с. Вращение выключено. После 30 прогревочных тактов
-идут 150 измерений с чередованием порядка и проверкой итоговой позиции.
-Загрузка, создание сущностей и рендер не входят во время такта.
+Build the package in `web`, then run `node benchmarks/transform.mjs 1000`
+from the repository root. Three worlds perform the same position update.
+In the first, JS iterates over dynamic components. In the second, JS reads
+native pools. In the third, `linearMotion` runs entirely in Blood. All three
+use the same fields, velocities, and 0.25-second time step with rotation
+disabled. After 30 warm-up ticks, the benchmark takes 150 measurements,
+rotates the execution order, and verifies the final position. Loading,
+entity creation, and rendering are outside the timed tick.
+
+See the [showcase benchmarks](showcase/README.md) for browser flight
+systems, Bevy query variants, and native build times and cache sizes.

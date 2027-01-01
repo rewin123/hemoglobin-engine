@@ -1,57 +1,61 @@
 # Cloud Quarry
 
-Игрок выходит к горному озеру среди цветущих деревьев. Под ногами — трава
-и грунт, в серой скале у воды блестят бирюзовые кристаллы. Цель короткой
-партии — добыть морской кварц и поставить на берегу медный блок. Камера
-находится на уровне глаз. Кирка, перчатка и блок в руке видны во время ходьбы.
+You arrive at a mountain lake surrounded by flowering trees. Grass and soil
+cover the ground. Turquoise crystals glint in the gray rock by the water.
+Mine sea quartz and place a copper block on the shore to complete the short
+challenge. The camera sits at eye level, with your glove and the pickaxe
+or block in your hand visible as you walk.
 
-## Управление
+## Controls
 
-- **WASD** перемещает игрока относительно направления взгляда. **Пробел**
-  отвечает за прыжок. Мышью с нажатой кнопкой или стрелками можно смотреть
-  по сторонам.
-- Белая рамка отмечает ближайший доступный куб под прицелом. Щелчок с
-  киркой разбивает блок и добавляет материал в инвентарь. С выбранным
-  строительным материалом щелчок ставит блок на указанную грань. Правая
-  кнопка с киркой ставит медь без переключения инструмента.
-- **1–5**, колесо мыши или нажатие на панель выбирают инструмент и материал.
-  Первая ячейка содержит кирку, вторая — медь, третья — сланец, четвёртая —
-  дёрн. В пятой изначально находится кварц. Сюда же попадают древесина,
-  песок и другие находки. Повторное нажатие на пятую ячейку перебирает их.
-- На сенсорном экране движение задаётся левым стиком. Потяни справа, чтобы
-  осмотреться, коснись экрана для действия или нажми **Jump** для прыжка.
+- Use **WASD** to move relative to the direction you face. Press **Space**
+  to jump. Drag with the mouse or use the arrow keys to look around.
+- A white outline marks the closest block within reach under the crosshair.
+  Click with the pickaxe to break it and collect the material. With a building
+  material selected, click to place a block against the targeted face.
+  Right-click with the pickaxe to place copper without switching tools.
+- Press **1–5**, scroll the mouse wheel, or select a slot on the toolbar.
+  The first four slots hold the pickaxe, copper, slate, and turf. The fifth
+  starts with quartz and also stores wood, sand, and other finds. Select
+  that slot repeatedly to cycle through them.
+- On touchscreens, move with the left stick, drag on the right to look around,
+  tap to interact, and press **Jump** to jump.
 
-## Устройство мира
+## World layout
 
-Ландшафт задаётся воспроизводимой сеткой 88 × 38 × 88. Блоки, деревья,
-цветы, облака и атлас текстур создаются локально. WebGL 2 рисует только
-открытые грани блоков. Вершины получают затенение от соседей, дальний план
-виден сквозь атмосферную дымку. Сцена выводится с отдельного холста в общий
-Canvas 2D вместе с прицелом и инвентарём. Потребуется поддержка WebGL 2.
+The terrain uses a deterministic 88 × 38 × 88 grid. The game generates the
+blocks, trees, flowers, clouds, and texture atlas locally. WebGL 2 draws only
+exposed block faces. Neighboring blocks shade the vertices, and haze softens
+the distant scenery. The game composites the scene from a separate canvas
+onto the main 2D canvas alongside the crosshair and inventory. WebGL 2 is
+required.
 
-Для выбора грани луч из центра экрана проходит по ячейкам до первой твёрдой
-поверхности в пределах 6,7 блока. Строительство занимает предыдущую ячейку
-на луче. Нельзя поставить куб внутрь игрока или за границей сетки. Нижний
-слой породы защищён. Вода и цветы пропускают луч. В воде игрок всплывает.
+To pick a face, a ray from the center of the screen traverses grid cells until
+it hits a solid surface within 6.7 blocks. Building fills the previous cell
+along the ray. Blocks cannot overlap the player or extend beyond the grid.
+The bottom layer of rock is protected. The ray passes through water and
+flowers. The player floats in water.
 
-## Иерархия Hemoglobin
+## Hemoglobin hierarchy
 
-Запястье — сущность с `Transform`. Пальцы, рукав и рукоять соединяются с ним
-через `ChildOf`. Части лезвия и обмотка прикреплены к рукояти, поэтому взмах
-проходит через два уровня иерархии. Выбранный блок тоже принадлежит кисти.
-За кадр меняется локальное положение и вращение запястья. Система
-`propagateTransforms` рассчитывает `GlobalTransform`, откуда отрисовщик
-берёт координаты и базис каждой детали. Ландшафт и столкновения используют
-отдельную целочисленную сетку.
+The wrist is an entity with a `Transform`. The fingers, sleeve, and handle
+attach to it through `ChildOf`. The blade pieces and grip wrap attach to the
+handle, so a swing travels through two levels of the hierarchy. The selected
+block also attaches to the hand.
 
-## Съёмка и проверка
+Each frame updates the wrist's local position and rotation.
+`propagateTransforms` computes the `GlobalTransform` of each part, giving
+the renderer its position and basis vectors. Terrain and collisions use a
+separate integer grid.
 
-Камера подходит к кварцу, кирка разбивает его примерно на второй секунде.
-Осколки разлетаются, запас кварца увеличивается на единицу. Затем рука
-переключается на медь. На месте добычи появляется медный блок, запас меди
-уменьшается. К шестой секунде камера снова показывает озеро и горы.
-Дальнейшая панорама оставляет место для графиков.
+## Recording and verification
 
-Ручная проверка повторяет этот цикл. После добычи нужно слегка опустить
-прицел на освободившуюся поверхность, выбрать медь и поставить блок.
-Проверить прыжок, столкновение с поставленным блоком и смену инструмента.
+The camera approaches the quartz. About two seconds in, the pickaxe breaks
+the block, fragments scatter, and the quartz count increases by one. The
+hand switches to copper. A copper block fills the gap, reducing the copper
+count by one. By the sixth second, the lake and mountains are back in view.
+The rest of the pan leaves room for charts.
+
+To check the interaction manually, mine the quartz, lower the crosshair
+slightly toward the exposed surface, select copper, and place a block.
+Check jumping, collisions with the new block, and tool switching.

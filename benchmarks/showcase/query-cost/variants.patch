@@ -1,0 +1,124 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -27,7 +27,53 @@
+     }
+ }
+
++fn fly_untracked(In(dt): In<f32>, mut birds: Query<(&mut Transform, &LinearVelocity)>) {
++    for (mut p, v) in &mut birds {
++        let xyz = &mut p.bypass_change_detection().translation;
++        xyz[0] += v.0[0] * dt;
++        xyz[1] += v.0[1] * dt;
++        xyz[2] += v.0[2] * dt;
++    }
++}
++
++fn fly_dense(In(dt): In<f32>, mut birds: Query<(&mut Transform, &LinearVelocity)>) {
++    for (mut pos, vel) in birds.contiguous_iter_mut().unwrap() {
++        for (p, v) in pos.iter_mut().zip(vel) {
++            let xyz = &mut p.translation;
++            xyz[0] += v.0[0] * dt;
++            xyz[1] += v.0[1] * dt;
++            xyz[2] += v.0[2] * dt;
++        }
++    }
++}
++
++fn fly_dense_untracked(In(dt): In<f32>, mut birds: Query<(&mut Transform, &LinearVelocity)>) {
++    for (mut pos, vel) in birds.contiguous_iter_mut().unwrap() {
++        for (p, v) in pos.bypass_change_detection().iter_mut().zip(vel) {
++            let xyz = &mut p.translation;
++            xyz[0] += v.0[0] * dt;
++            xyz[1] += v.0[1] * dt;
++            xyz[2] += v.0[2] * dt;
++        }
++    }
++}
++
++fn fly_each(In(dt): In<f32>, mut birds: Query<(&mut Transform, &LinearVelocity)>) {
++    birds.iter_mut().for_each(|(mut p, v)| {
++        let xyz = &mut p.translation;
++        xyz[0] += v.0[0] * dt;
++        xyz[1] += v.0[1] * dt;
++        xyz[2] += v.0[2] * dt;
++    });
++}
++
+ struct Flight {
++    cached: QueryState<(&'static mut Transform, &'static LinearVelocity)>,
++    untracked: SystemId<In<f32>>,
++    dense: SystemId<In<f32>>,
++    dense_untracked: SystemId<In<f32>>,
++    each: SystemId<In<f32>>,
++
+     world: World,
+     system: SystemId<In<f32>>,
+     entities: Vec<Entity>,
+@@ -76,7 +122,18 @@
+             }))
+             .collect();
+         let system = world.register_system(fly);
++        let untracked = world.register_system(fly_untracked);
++        let dense = world.register_system(fly_dense);
++        let dense_untracked = world.register_system(fly_dense_untracked);
++        let each = world.register_system(fly_each);
++        let cached = world.query::<(&mut Transform, &LinearVelocity)>();
+         bench.flight = Some(Flight {
++            cached,
++            untracked,
++            dense,
++            dense_untracked,
++            each,
++
+             world,
+             system,
+             entities,
+@@ -104,3 +161,48 @@
+         }
+     });
+ }
++
++#[unsafe(no_mangle)]
++pub extern "C" fn untracked(dt: f32) {
++    BENCH.with_borrow_mut(|bench| {
++        let f = bench.flight.as_mut().unwrap();
++        f.world.run_system_with(f.untracked, dt).unwrap();
++    });
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn dense(dt: f32) {
++    BENCH.with_borrow_mut(|bench| {
++        let f = bench.flight.as_mut().unwrap();
++        f.world.run_system_with(f.dense, dt).unwrap();
++    });
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn dense_untracked(dt: f32) {
++    BENCH.with_borrow_mut(|bench| {
++        let f = bench.flight.as_mut().unwrap();
++        f.world.run_system_with(f.dense_untracked, dt).unwrap();
++    });
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn each(dt: f32) {
++    BENCH.with_borrow_mut(|bench| {
++        let f = bench.flight.as_mut().unwrap();
++        f.world.run_system_with(f.each, dt).unwrap();
++    });
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn cached(dt: f32) {
++    BENCH.with_borrow_mut(|bench| {
++        let f = bench.flight.as_mut().unwrap();
++        for (mut p, v) in f.cached.iter_mut(&mut f.world) {
++            let xyz = &mut p.translation;
++            xyz[0] += v.0[0] * dt;
++            xyz[1] += v.0[1] * dt;
++            xyz[2] += v.0[2] * dt;
++        }
++    });
++}

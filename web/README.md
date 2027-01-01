@@ -1,30 +1,27 @@
-# Hemoglobin Engine для TypeScript и JavaScript
+# Hemoglobin Engine for TypeScript and JavaScript
 
-Компоненты регистрируются в работающем мире по мере использования. Они хранятся
-в WebAssembly. Системы на TS и JS можно запускать по одной, через `Schedule` или `App`. Чтобы
-добавить новый компонент, достаточно изменить код игры.
+The world registers component types on first use and stores components in WebAssembly.
+Run TS or JS systems individually, through a `Schedule` or through an `App`.
+Define new components entirely in your game code.
 
-## Редактор Blood в браузере
+## Blood editor in the browser
 
-[Открыть исходники демо](examples/showcase/) · [Справочник компилятора](compiler/README.md) · [Векторы](../docs/vectors-ts.md) · [Иерархии](../docs/showcase/hierarchy.md)
+[Demo sources](examples/showcase/) · [Compiler reference](compiler/README.md) · [Vectors](../docs/vectors-ts.md) · [Hierarchies](../docs/showcase/hierarchy.md)
 
-Для статического сайта достаточно готовых каталогов `dist/`, `compiler/`
-и `examples/showcase/`. Откройте `examples/showcase/index.html` по HTTP.
-Для своего CDN разместите каталоги на нём и укажите в import map абсолютные
-URL своих файлов. Сервер должен разрешать CORS для домена игры и отдавать
-модули JS и MJS как `text/javascript`, WASM как `application/wasm`.
-Модули WASM загружаются относительно импортирующего модуля.
-Для отдельной статической публикации после `npm run build` выполните
-`node tools/showcase.mjs /путь/к/пустому/каталогу` из web. Скопируйте
-содержимое каталога на хостинг. Все ссылки работают и из подкаталога.
-[Открыть опубликованное демо](https://hemoglobin-engine.aloftlens128.chatgpt.site/).
+A static site needs the built `dist/`, `compiler/` and `examples/showcase/` directories.
+Open `examples/showcase/index.html` over HTTP. To use your own CDN, upload these directories
+and point the import map at absolute URLs. Enable CORS for the game's origin and serve JS and MJS
+as `text/javascript` and WASM as `application/wasm`. WASM files resolve relative to the importing module.
 
-Сцене Cloud Quarry нужен WebGL 2. В Murmuration выберите Edit Blood,
-20× flight и Compile & run для ускорения стаи. В Metro Tide кнопка Meteor
-запускает метеор. На станции Low Orbit выберите Breach, Seal airlock,
-Mods и Rapid Patch. Шкала у пробоины покажет восстановление давления.
+To publish a standalone static site, run `npm run build` followed by
+`node tools/showcase.mjs /path/to/empty/directory` from `web`. Upload the directory contents to your host.
+Relative links also work under a subdirectory. [Try the live demo](https://hemoglobin-engine.aloftlens128.chatgpt.site/).
 
-Так выглядит минимальный HTML в корне статического пакета.
+Cloud Quarry requires WebGL 2. In Murmuration, select **Edit Blood**, **20× flight** and **Compile & run** to speed up the flock.
+In Metro Tide, press **Meteor** to trigger an impact. In Low Orbit, choose **Breach**, **Seal airlock**, **Mods** and **Rapid Patch**.
+Watch the gauge next to the breach as pressure recovers.
+
+This minimal HTML file goes at the root of the static package.
 
 ```html
 <script type="importmap">
@@ -54,32 +51,26 @@ world.close()
 </script>
 ```
 
-`bloodSystem` также принимает результат `cc.compileQueries(source)` для
-нескольких запросов. Обычный мир выбирает совпавшие сущности для каждого
-цикла, копирует их в отдельную память и принимает назад изменяемые
-колонки. Доступы видны `Schedule`. Пример нескольких запросов с разными
-наборами сущностей есть [в тесте](test/blood.test.mjs).
+`bloodSystem` also accepts `cc.compileQueries(source)` for multiple queries.
+For each loop the regular world selects matching entities, copies their data to separate memory
+and takes back the writable columns. `Schedule` sees these access declarations.
+The [tests](test/blood.test.mjs) include queries matching different sets of entities.
 
-Для фиксированного набора строк используйте `new BloodGroup(count, fly)`.
-Заполните колонки через `group.data("Transform")` и
-`group.data("LinearVelocity")`. Числовые значения хранятся подряд по строкам,
-начальное содержимое нулевое. Кватернион и масштаб заполняйте явно.
-`group.step(dt)` работает прямо с этими колонками в памяти WASM.
-`group.replace(cc.compile(nextSource))` проверяет сигнатуру и меняет
-реализацию с сохранением массивов. После завершения вызовите `group.close()`.
+For a fixed set of rows, use `new BloodGroup(count, fly)`. Fill the columns through `group.data("Transform")`
+and `group.data("LinearVelocity")`. Each column holds consecutive rows of numbers initialized to zero.
+Set the quaternion and scale explicitly. `group.step(dt)` operates directly on these columns in WASM memory.
+`group.replace(cc.compile(nextSource))` checks the signature and swaps the implementation while preserving the arrays.
+Call `group.close()` when finished.
 
-Включить автоматическое вычисление мировых матриц можно через
-`app.add(HierarchyPlugin)`. Создайте потомка с `ChildOf(parent)` и его
-локальным `Transform`. В `PostUpdate` появится `GlobalTransform`.
-Из каталога web запустите `node examples/hierarchy.ts` в Node.js с поддержкой TS.
-Для упаковки демо в автономный HTML после сборки выполните
-`node tools/offline.mjs /tmp/Hemoglobin-Showcase.html`.
+Enable automatic world matrix updates with `app.add(HierarchyPlugin)`. Spawn a child with `ChildOf(parent)`
+and its local `Transform`. The child gains a `GlobalTransform` during `PostUpdate`.
+From `web`, run `node examples/hierarchy.ts` in a version of Node.js with TS support.
+After building, run `node tools/offline.mjs /tmp/Hemoglobin-Showcase.html` to package the demo as a single offline HTML file.
 
-## Запуск готового пакета
+## Running the prebuilt package
 
-Установи локальный архив в проект с ES-модулями. У пакета нет зависимостей
-времени выполнения. Для запуска достаточно обычного JavaScript или
-TypeScript. Декораторы, плагины компилятора и отдельный сборщик не нужны.
+Install the local archive in an ES module project. The core package has no runtime dependencies.
+Use plain JavaScript or TypeScript without decorators, compiler plugins or a separate bundler.
 
 ```sh
 npm install ./hemoglobin-engine-0.9.0.tgz
@@ -113,16 +104,13 @@ try {
 }
 ```
 
-В Node.js 24 сохрани пример в файле `app.ts` в корне своего проекта
-и запусти `node app.ts`. Можно скопировать готовый файл из
-`node_modules/hemoglobin-engine/examples/health.ts`.
+With Node.js 24, save the example as `app.ts` in your project root and run `node app.ts`.
+You can copy the complete file from `node_modules/hemoglobin-engine/examples/health.ts`.
 
-## App и плагины
+## App and plugins
 
-`await App.new()` создаёт приложение вместе с миром. В `App.new(source)`
-можно передать тот же источник WASM, что и в `createWorld`. Конструктор
-`new App(world)` принимает уже созданный мир. В обоих случаях `app.close()`
-освобождает мир и его рабочие потоки.
+`await App.new()` creates an application and its world. `App.new(source)` accepts the same WASM source as `createWorld`.
+Use `new App(world)` with an existing world. In both cases, `app.close()` releases the world and its workers.
 
 ```ts
 import {
@@ -169,70 +157,56 @@ try {
 }
 ```
 
-`plugin(app => …)` создаёт плагин, который можно передать прямо в `app.add`.
-Если после `app` указать параметры, получится фабрика. Каждое объявление
-`plugin` имеет собственный ключ. При повторном добавлении в тот же `App`
-используются настройки первого экземпляра. Плагины на классах и объекты
-с `build(app)` по-прежнему поддерживаются.
+`plugin(app => …)` creates a plugin you can pass directly to `app.add`.
+Adding parameters after `app` creates a factory. Each `plugin` declaration has its own key.
+When added multiple times to the same `App`, the first instance supplies the settings.
+Class plugins and objects with `build(app)` are also supported.
 
-`app.add(plugin)` сразу вызывает синхронный `build(app)`. Плагин можно
-реализовать классом или обычным объектом. Для фабрики укажи постоянное
-`name`, чтобы повторные вызовы считались одним плагином. Без имени
-движок узнаёт плагин по классу или по ссылке на обычный объект.
-`app.hasPlugin(plugin)` проверяет тот же ключ. Плагин можно подключить из
-другого плагина. Если `build` завершился ошибкой, закрой приложение
-и создай новое, так как плагин уже мог изменить мир.
+`app.add(plugin)` immediately calls the synchronous `build(app)` method. For a factory returning objects,
+provide a stable `name` to identify repeated calls as the same plugin. Otherwise the engine identifies
+the plugin by class or by object reference for plain objects. `app.hasPlugin(plugin)` checks the same key.
+Plugins may add other plugins. If `build` fails, close the app and create another, since the plugin may already have modified the world.
 
-Добавь плагины и системы до запуска. `await app.run()` выполняет один кадр.
-В своём игровом цикле вызывай `await app.update()` на каждом кадре.
+Register plugins and systems before starting. `await app.run()` runs one frame.
+In your own game loop, call `await app.update()` once per frame.
 
-1. Перед первым кадром один раз выполняются `PreStartup`, `Startup`, `PostStartup`.
-2. Каждый кадр выполняются `First`, `PreUpdate`, `Update`, `PostUpdate`, `Last`.
+1. Before the first frame, `PreStartup`, `Startup` and `PostStartup` run once.
+2. Every frame runs `First`, `PreUpdate`, `Update`, `PostUpdate` and `Last`.
 
-С [рендером](#threejs-и-ecs) после Last выполняются `Extract`, `Render` и `Present`.
-Каждая стадия использует [Schedule](#schedule). В одной стадии можно связать
-системы из разных плагинов через `before` и `after` и запускать независимые
-системы в Worker. Все зависимости проверяются до первого вызова систем.
-До завершения кадра мир занят. При сбое системы успешно завершённые стадии
-запуска сохраняются, следующий вызов повторяет незавершённую стадию запуска.
+With [rendering](#threejs-and-ecs) enabled, `Extract`, `Render` and `Present` follow `Last`.
+Each stage uses a [Schedule](#schedule). Within a stage, use `before` and `after` to order systems from different plugins
+and run independent systems on workers. The app checks all dependencies before the first system call.
+The world remains busy until the frame ends. If a system fails, completed startup stages stay complete.
+The next call retries the unfinished startup stage.
 
-[Пример с двумя плагинами](examples/app.ts) и [игровой цикл на Canvas](examples/orbits.js).
+See the [two-plugin example](examples/app.ts) and [Canvas game loop](examples/orbits.js).
 
-## Ресурсы и команды
+## Resources and commands
 
-Ресурс хранит одно значение на мир и доступен всем его системам по типу.
-Он не занимает слот сущности и не попадает в `Query`. Два объявления
-`resource` с одинаковой схемой создают независимые типы. В веб-версии
-ресурсы принадлежат JS-объекту `World` и используют ту же проверку плоских
-скалярных данных, что и компоненты. При закрытии мира они освобождаются.
+A resource holds one value per world, accessible by type to all systems.
+It takes no entity slot and never appears in `Query`. Two `resource` declarations with identical schemas define independent types.
+In the web package, the JS `World` owns resources, validates them as flat scalar data just like components and releases them on close.
 
-| Вызов | Результат |
+| Call | Result |
 |---|---|
-| `app.addResource(Race())` | Добавляет или заменяет ресурс при сборке приложения |
-| `world.insertResource(Race({ laps: 1 }))` | Добавляет или заменяет ресурс между запусками систем |
-| `world.hasResource(Race)` | Проверяет наличие значения |
-| `world.getResource(Race)` | Возвращает неизменяемый снимок или `undefined` |
-| `world.removeResource(Race)` | Удаляет ресурс и возвращает прежний снимок или `undefined` |
+| `app.addResource(Race())` | Adds or replaces a resource during app setup |
+| `world.insertResource(Race({ laps: 1 }))` | Adds or replaces a resource between system runs |
+| `world.hasResource(Race)` | Checks whether the resource is present |
+| `world.getResource(Race)` | Returns a read-only snapshot or `undefined` |
+| `world.removeResource(Race)` | Removes the resource and returns its previous snapshot or `undefined` |
 
-В системе укажи `Res(Race)` для чтения или `ResMut(Race)` для записи.
-Оба варианта дают один объект с полями. Их можно сочетать с любым числом
-запросов в позиционной или именованной форме. Если ресурс отсутствует,
-система сообщит об ошибке до вызова функции. Изменяемый ресурс запрашивай
-один раз. При исключении или ошибке в данных система отклоняет изменения
-и отбрасывает накопленные команды.
+In a system, use `Res(Race)` for reads or `ResMut(Race)` for writes. Each supplies one object with fields.
+Combine them with any number of positional or named queries. A missing resource causes an error before the callback runs.
+Request a mutable resource only once. An exception or invalid data discards the system's changes and queued commands.
 
-`Schedule` допускает параллельное чтение. Запись исключает одновременный
-доступ к этому же ресурсу. Если нужен конкретный порядок, укажи `after`
-или `before`. В Worker передаётся копия данных. После успешного завершения
-изменения `ResMut` публикуются вместе с изменениями компонентов.
+`Schedule` permits parallel reads. Writes exclude other access to that resource.
+Use `after` or `before` for a particular execution order. Workers receive a copy of the data.
+On success, the engine publishes `ResMut` changes together with component changes.
 
-Для структурных изменений из системы есть параметр `Commands`. Его методы
-`spawn(...items)`, `insert(entity, ...items)`, `remove(entity, type)` и
-`despawn(entity)` ставят операции в очередь. Они применяются в порядке
-вызова после успешного завершения системы и до запуска зависимых систем.
-`commands.spawn` ничего не возвращает. Получить созданные сущности можно
-запросом в следующей системе. Системы с `Commands` выполняются эксклюзивно
-в потоке владельца мира.
+For structural changes inside a system, use `Commands`. The methods `spawn(...items)`, `insert(entity, ...items)`,
+`remove(entity, type)` and `despawn(entity)` queue operations. The engine applies them in call order after the system succeeds,
+before dependent systems start. `commands.spawn` returns nothing. Query the spawned entities in a subsequent system.
+Systems with `Commands` run exclusively on the world's owner thread.
 
 ```ts
 const car = bundle((x: number) => [Position({ x }), Velocity({ dx: 1 })])
@@ -242,27 +216,22 @@ const spawnTrack = system({ commands: Commands }, ({ commands }) => {
 })
 ```
 
-`bundle` объединяет компоненты и другие наборы. Такой набор можно передать
-и в `world.spawn`. См. [небольшой запускаемый пример](examples/resources.ts)
-и [плагин игры](examples/solar/game.js) с отдельными системами движения,
-столкновений и камеры.
+`bundle` combines components and other bundles. You can also pass a bundle to `world.spawn`.
+See the [runnable example](examples/resources.ts) and the [game plugin](examples/solar/game.js)
+with separate motion, collision and camera systems.
 
-## Браузер без сборщика
+## Running in a browser without a bundler
 
-Скопируй папки `dist` и `examples` рядом друг с другом в каталог статического
-сайта. Раздавай их через HTTP. Страница `examples/index.html` загружает
-`../dist/index.js` как ES-модуль и рисует орбиты на Canvas. Щелчок по полю
-добавляет спутник. Для проверки локально из папки с этими каталогами запусти
-`python3 -m http.server 3000 --bind 127.0.0.1` и открой
-[пример](http://127.0.0.1:3000/examples/index.html).
+Place `dist` and `examples` side by side on a static HTTP server. The page `examples/index.html`
+loads `../dist/index.js` as an ES module and draws orbits on a canvas. Click the canvas to add a satellite.
+To test locally, run `python3 -m http.server 3000 --bind 127.0.0.1` from the parent directory
+and open the [example](http://127.0.0.1:3000/examples/index.html).
 
-По умолчанию `await createWorld()` ищет `hb.wasm` рядом с модулем. Если
-сборщик переносит файл, передай `await createWorld(new URL("/hb.wasm", location.href))`.
-Подойдут также байты или готовый `WebAssembly.Module`. Для нескольких миров
-можно скомпилировать модуль один раз и создавать `new World(module)`. Каждый
-мир владеет отдельным экземпляром WASM.
+By default `await createWorld()` looks for `hb.wasm` next to the module. If your bundler moves it, call
+`await createWorld(new URL("/hb.wasm", location.href))`. Raw bytes and a compiled `WebAssembly.Module` also work.
+For multiple worlds, compile once and call `new World(module)` for each world. Each owns a separate WASM instance.
 
-## Нативные компоненты Blood
+## Native Blood components
 
 ```ts
 import { createWorld, DeltaTime, Transform, LinearVelocity, LinearRotation, linearMotion } from "hemoglobin-engine"
@@ -283,87 +252,74 @@ try {
 }
 ```
 
-Координаты и масштабы имеют тип `Vec3`. Локальный поворот задан кватернионом
-`Quat` в порядке x, y, z, w. При записи кватернион нормализуется, нулевой
-кватернион отклоняется. Для позиции работают обе записи `pose.x` и
-`pose.translation.x`. Для масштаба доступны `sx/sy/sz`, для поворота —
-`qx/qy/qz/qw` и углы Эйлера `rx/ry/rz` в радианах XYZ. Углы вычисляются из
-кватерниона, поэтому после полного оборота значение может вернуться к нулю.
-Можно по-прежнему создавать `Transform({ x: 1, ry: 0.3 })`.
+Position and scale use `Vec3`. A `Quat` stores local rotation in x, y, z, w order.
+Writes normalize the quaternion and reject a zero quaternion. Access position with `pose.x` or `pose.translation.x`.
+Use `sx/sy/sz` for scale, `qx/qy/qz/qw` for quaternion components and `rx/ry/rz` for XYZ Euler angles in radians.
+The angles come from the quaternion, so a full revolution can return the angle to zero.
+The shorthand `Transform({ x: 1, ry: 0.3 })` still works.
 
-`LinearVelocity({ x, y, z })` задаёт скорость по осям родителя в единицах
-за секунду. Имя `LinearVolcity` ссылается на тот же тип. Вектор
-`LinearRotation({ x, y, z })` задаёт локальную ось и скорость в радианах за
-секунду. Можно задавать только одну скорость. У сущности должен быть `Transform`.
-Система пропускает неположительный шаг. Добавь ресурс `DeltaTime` и обновляй
-его перед кадром. Для [примера с App](examples/transform.ts) достаточно
-`app.addSystem(Update, linearMotion.after(accelerate))`. Система объявляет
-доступы расписанию, выполняет один вызов WASM в потоке мира и не передаёт
-строки через JS. Вызов `.inWorker()` для неё недоступен.
+`LinearVelocity({ x, y, z })` specifies units per second along the parent axes.
+`LinearVolcity` is an alias for the same type. `LinearRotation({ x, y, z })` specifies the local axis and angular speed in radians per second.
+Either velocity can be used alone. The entity must have a `Transform`.
+The system skips nonpositive time steps. Add a `DeltaTime` resource and update it before each frame.
+In the [App example](examples/transform.ts), use `app.addSystem(Update, linearMotion.after(accelerate))`.
+The system declares its accesses to the scheduler and makes one WASM call on the world thread without transferring rows through JS.
+It does not support `.inWorker()`.
 
-В своей JS-системе используй обычные `Query(Mut(Transform), LinearVelocity)`
-и фильтры. При локальном обходе адаптер получает индексы сущностей и читает
-посещённые записи прямо из памяти WASM. Снимки строк остаются независимыми
-JS-объектами. Правки `Mut` проверяются перед публикацией и записываются в
-тот же пул. Для отслеживания изменений Blood получает номера затронутых
-слотов. Целиком копировать столбец значений не нужно. При явном выносе
-пользовательской системы в Worker передаются копии выбранных строк.
-Собственная схема `component({ x: f32, y: f32, z: f32 })` остаётся отдельным
-типом, даже если все поля совпадают с `LinearVelocity`.
+Use ordinary queries such as `Query(Mut(Transform), LinearVelocity)` and filters in your JS systems.
+For local iteration, the adapter gets entity indices and reads visited records directly from WASM memory.
+Row snapshots remain independent JS objects. The adapter validates `Mut` changes before publishing them to the same pool.
+Blood receives the affected slot numbers for change tracking. This avoids copying the entire column.
+A user system explicitly assigned to a worker receives copies of selected rows.
+A custom `component({ x: f32, y: f32, z: f32 })` is a distinct type even when every field matches `LinearVelocity`.
 
-## Three.js и ECS
+## Three.js and ECS
 
-Для обеих игр нужен браузер с WebGL 2. В каталоге `web/` выполни
-`npm ci`, `npm run build` и `python3 -m http.server 3000 --bind 127.0.0.1`.
+Both games require a browser with WebGL 2. From `web/` run `npm ci`, `npm run build` and `python3 -m http.server 3000 --bind 127.0.0.1`.
 
 ### Penguin Drift
 
-[Начни спуск](http://127.0.0.1:3000/examples/penguin-drift/) и собери стаю.
-Зелёные числа показывают, сколько друзей можно подобрать. Снежные стены
-разлетаются от удара, а красные барьеры отнимают часть стаи. Жёлтые трамплины
-подбрасывают пингвинов автоматически. Результат заезда равен числу пингвинов,
-добравшихся до океана. Лучший результат сохраняется в браузере.
+[Start downhill](http://127.0.0.1:3000/examples/penguin-drift/) and gather a flock.
+Green numbers show how many friends you can pick up. Snow walls break on impact, while red barriers cost you followers.
+Yellow ramps launch the penguins automatically. Your score is the number of penguins that reach the ocean.
+The browser saves your best score.
 
-Рули стрелками, A/D или мышью с зажатой кнопкой. Пробел отвечает за прыжок,
-Esc и P за паузу. На телефоне перетаскивай палец по экрану и нажимай стрелку
-внизу справа для прыжка.
+Steer with the arrow keys, A/D or a mouse drag. Press Space to jump and Esc or P to pause.
+On a phone, drag to steer and tap the arrow at the bottom right to jump.
 
-[DriftPlugin](examples/penguin-drift/game.js) использует ресурсы `Input` и `Run`.
-Система `steer` обновляет движение лидера. Следом `gates` добавляет и убирает
-спутников через `Commands`. Система `flock` видит обновлённый состав и ищет
-соседей в пространственной сетке. [Тесты](test/penguin-drift.test.mjs)
-проверяют заезд на 576 пингвинов, столкновения, паузу и повторный старт без WebGL.
+[DriftPlugin](examples/penguin-drift/game.js) uses the `Input` and `Run` resources.
+`steer` moves the leader. Then `gates` adds and removes followers through `Commands`.
+`flock` sees the updated membership and looks up neighbors in a spatial grid.
+[Tests](test/penguin-drift.test.mjs) cover a 576-penguin run, collisions, pausing and restarting without WebGL.
 
-[Система отрисовки](examples/penguin-drift/main.js) подключает `ThreeRenderPlugin`
-и работает с его сценой и камерой. [Стая](examples/penguin-drift/piste.js)
-использует общую геометрию и матрицы экземпляров. Все модели и пейзаж создаются
-в коде. Для интерфейса использован [Nunito](examples/penguin-drift/Nunito-OFL.txt),
-для логотипа — [Lilita One](examples/penguin-drift/Lilita-OFL.txt).
+The [rendering system](examples/penguin-drift/main.js) installs `ThreeRenderPlugin` and uses its scene and camera.
+The [flock](examples/penguin-drift/piste.js) shares geometry and uses per-instance matrices.
+Code generates all models and scenery. The interface uses [Nunito](examples/penguin-drift/Nunito-OFL.txt)
+and the logo uses [Lilita One](examples/penguin-drift/Lilita-OFL.txt).
 
-### Солнечный пролёт
+### Solar Flight
 
-Открой [игру](http://127.0.0.1:3000/examples/solar/).
-Страница использует import map с локальным Three.js. Веди корабль стрелками,
-клавишами A и D или пальцем по экрану. Пробел запускает заезд и переключает паузу.
-Кольца подряд повышают множитель до пяти. Три удара заканчивают заезд.
+[Launch the game](http://127.0.0.1:3000/examples/solar/). The page loads local Three.js via an import map.
+Steer with the arrow keys, A/D or touch. Space starts the run and toggles pause.
+Consecutive rings increase the multiplier up to five. Three hits end the run.
 
-[Правила игры](examples/solar/game.js) работают и в Node.js без графики.
-[Визуальная часть](examples/solar/main.js) использует камеру и свет из ECS,
-собственные [модели и частицы](examples/solar/models.js), [шейдеры неба и трассы](examples/solar/landscape.js).
-Всё рисуется на главном потоке. На нативном Blood этого бэкенда нет.
+The [game logic](examples/solar/game.js) also runs headlessly in Node.js.
+The [renderer](examples/solar/main.js) uses the ECS camera and lighting, custom [models and particles](examples/solar/models.js)
+and [sky and track shaders](examples/solar/landscape.js).
+Rendering runs on the main thread. This backend is unavailable in native Blood.
 
-### Подключение в своей игре
+### Adding Three.js to your game
 
-Основной модуль работает без Three.js. Для `hemoglobin-engine/three` установи
-совместимую версию библиотеки. В TypeScript добавь и её типы.
+The core module works independently of Three.js. To use `hemoglobin-engine/three`,
+install a compatible library version. For TypeScript, install its types too.
 
 ```sh
 npm install three@0.188.0
 npm install -D @types/three@0.188.0
 ```
 
-[Полный пример](examples/three.ts) создаёт вращающийся объект с пользовательским
-компонентом `Spin`. Ниже тот же принцип для одного кадра. Задай холсту размер в CSS.
+The [full example](examples/three.ts) rotates an object with a custom `Spin` component.
+This version renders one frame. Set the canvas size in CSS.
 
 ```ts
 import { App, Render, Transform, system } from "hemoglobin-engine"
@@ -385,64 +341,53 @@ three.onDispose(() => {
     cube.material.dispose()
 })
 await app.run()
-// Когда приложение больше не нужно, вызови app.close().
+// Call app.close() when you are done.
 ```
 
-`THREE` реэкспортирует установленный модуль `three`. В `getThree(app)` доступны
-сами `WebGLRenderer`, `Scene` и `Camera`. Можно передать свои экземпляры при
-установке плагина или настроить конструктор через `parameters`. Добавляй
-произвольные деревья через `scene.add`, используй `ShaderMaterial`, `InstancedMesh`,
-`Raycaster` и аддоны из `three/addons/...`. Для постобработки замени вызов
-отрисовки на `three.draw = () => composer.render()`. Методы `draw` и `render`
-могут возвращать Promise, приложение дождётся его до завершения кадра.
+`THREE` re-exports the installed `three` module. `getThree(app)` exposes the actual `WebGLRenderer`, `Scene` and `Camera`.
+Supply your own instances when installing the plugin or pass constructor options in `parameters`.
+Add arbitrary trees with `scene.add` and use `ShaderMaterial`, `InstancedMesh`, `Raycaster` and addons from `three/addons/...`.
+For postprocessing, override the draw call with `three.draw = () => composer.render()`.
+Both `draw` and `render` can return a Promise. The app waits for it before ending the frame.
 
-### Управление системами
+### Controlling systems
 
-После `Last` идут три стадии. `Extract` собирает полный снимок данных из WASM
-для рендерера. `Render` синхронизирует объекты и запускает пользовательские
-системы. `Present` вызывает бэкенд. Меняй компоненты сцены до `Extract`, чтобы
-изменения попали в текущий кадр. В `Render` доступен `getRenderFrame(app)`.
+Three stages follow `Last`. `Extract` takes a complete snapshot of the renderer's data from WASM.
+`Render` synchronizes objects and runs user systems. `Present` invokes the backend.
+Update scene components before `Extract` to affect the current frame. During `Render`, call `getRenderFrame(app)`.
 
-| Ключ в `getThreeSystems(app)` | Действие по умолчанию |
+| Key in `getThreeSystems(app)` | Default behavior |
 |---|---|
-| `objects` | Создаёт объекты по `Mesh` и `Material`, сохраняет их между кадрами |
-| `cameras` | Выбирает активную перспективную `Camera` с наибольшим `priority`. Угол `fov` в градусах |
-| `lights` | Применяет `Light` с `LightKind.Ambient`, `Directional`, `Point` или `Spot`. Направленные источники смотрят вдоль локальной оси −Z |
-| `transforms` | Применяет позицию, кватернион и масштаб из локальной `Transform` |
-| `visibility` | Копирует `Visibility.visible` |
-| `resize` | При `autoResize` учитывает CSS-размер и `pixelRatio`. Можно передать `onResize` или вызвать `three.resize(w, h, ratio)` вручную |
+| `objects` | Creates objects from `Mesh` and `Material` and keeps them between frames |
+| `cameras` | Selects the active perspective `Camera` with the highest `priority`. `fov` is in degrees |
+| `lights` | Applies `Light` for `LightKind.Ambient`, `Directional`, `Point` or `Spot`. Directional lights face local −Z |
+| `transforms` | Applies position, quaternion and scale from the local `Transform` |
+| `visibility` | Copies `Visibility.visible` |
+| `resize` | Uses CSS dimensions and `pixelRatio` when `autoResize` is on. Supply `onResize` or call `three.resize(w, h, ratio)` manually |
 
-- Укажи `systems: { cameras: false, transforms: mySystem }` в `ThreeRenderPlugin`,
-  чтобы отключить выбор камеры и заменить синхронизацию трансформаций своей
-  системой. При `systems: false` остаётся только отрисовка. Отдельно подключить
-  системы можно через `ThreeSystemsPlugin()` до первого кадра.
-- В `Render` ставь свои системы до или после включённых систем через `before`
-  и `after`. Для работы с общими JS-объектами задай порядок явно. Планировщик
-  автоматически видит только доступы к компонентам в запросах.
-- `ThreeSync` управляет отдельной сущностью. Любое из полей `position`,
-  `rotation`, `scale` и `visibility` можно выставить в `false`. Без соответствующего
-  компонента движок вообще не записывает это свойство.
-- Для привязки своего объекта есть `three.attach(entity, object)`, `getObject` и
-  `detach`. Существующий родитель сохраняется. На сущность приходится один
-  корневой объект. Вложенность дерева Three.js не ограничена. При удалении
-  сущности привязка снимается на следующем кадре, при совпадении индексов
-  разные поколения сущности различаются.
-- Для автоматического создания задай `three.geometries.set(1, geometry)`,
-  `three.materials.set(2, material)` и создай сущность с `Mesh({ id: 1 })` и
-  `Material({ id: 2 })`. Без `Material` используется ключ 0. Объект появляется,
-  когда оба ресурса доступны. Альтернатива для загруженных моделей и групп —
-  `three.createObject = (entity, meshId, materialId) => ...`. Она имеет приоритет
-  над таблицами ресурсов. Явная привязка имеет приоритет над фабрикой.
-- При снятии привязки вызывается `releaseObject(object, entity)`. Общие геометрии,
-  материалы, текстуры, пользовательские объекты и переданный извне рендерер
-  принадлежат игре. Их очистку можно зарегистрировать через `three.onDispose(fn)`.
-  При переданном рендерере авторазмер по умолчанию выключен.
+- Pass `systems: { cameras: false, transforms: mySystem }` to `ThreeRenderPlugin` to disable camera selection
+  and replace transform synchronization. With `systems: false` only drawing remains.
+  Add individual systems using `ThreeSystemsPlugin()` before the first frame.
+- During `Render`, use `before` and `after` to order custom systems relative to enabled systems.
+  Explicitly order systems that share JS objects. The scheduler infers component access only from queries.
+- `ThreeSync` controls an individual entity. Set any of `position`, `rotation`, `scale` or `visibility` to `false`.
+  The engine leaves a property untouched when its corresponding component is missing.
+- Use `three.attach(entity, object)`, `getObject` and `detach` to manage your own objects.
+  Binding preserves the existing parent. Each entity has one root object and the Three.js tree can have any depth.
+  Despawning removes the binding on the next frame. Entity generations distinguish reused indices.
+- For automatic creation, call `three.geometries.set(1, geometry)` and `three.materials.set(2, material)`, then spawn an entity
+  with `Mesh({ id: 1 })` and `Material({ id: 2 })`. Without `Material`, the key defaults to 0.
+  The object appears when both resources are available. For loaded models and groups, set
+  `three.createObject = (entity, meshId, materialId) => ...`. This factory takes precedence over resource maps.
+  Explicit bindings take precedence over the factory.
+- Detaching calls `releaseObject(object, entity)`. The game owns shared geometry, materials, textures,
+  custom objects and any externally supplied renderer. Register cleanup with `three.onDispose(fn)`.
+  Automatic resizing defaults to off when you supply the renderer.
 
-### Замена бэкенда
+### Replacing the backend
 
-`ThreeRenderPlugin` автоматически подключает `RenderPlugin()`. Его можно поставить
-самостоятельно для другого бэкенда. До запуска или между кадрами с установленным
-плагином вызови `setRenderBackend` из основного модуля.
+`ThreeRenderPlugin` installs `RenderPlugin()` automatically. You can also install it separately for another backend.
+With the plugin installed, call `setRenderBackend` from the core module before startup or between frames.
 
 ```ts
 setRenderBackend(app, {
@@ -454,62 +399,57 @@ setRenderBackend(app, {
 })
 ```
 
-При переключении вызывается `dispose()` предыдущего бэкенда. `undefined`
-отключает вывод. Сущности и системы симуляции остаются в мире. Встроенные
-системы Three.js пропускают кадр, пока активен другой бэкенд. Собственные
-системы, использующие API Three.js, при переключении должны проверить
-`getRenderBackend(app) instanceof ThreeBackend`. Ресурсы GPU, произвольные
-объекты Three.js и пользовательские шейдеры остаются специфичными для бэкенда.
+Switching calls `dispose()` on the previous backend. Pass `undefined` to disable output.
+Simulation entities and systems stay in the world. Built-in Three.js systems skip frames while another backend is active.
+Custom systems using Three.js should check `getRenderBackend(app) instanceof ThreeBackend` before making calls.
+GPU resources, arbitrary Three.js objects and custom shaders remain specific to their backend.
 
-## Компоненты
+## Components
 
-Вызов `component({ hp: i32(100), active: bool(true) })` задаёт значения по
-умолчанию. Поля без начального значения, например `hp: i32`, обязательны.
-Эти же правила действуют для `resource`. Начиная с 0.7 дескрипторы
-`i32`, `f32`, `bool` и остальные стали вызываемыми функциями. В самой
-`schema` по-прежнему хранятся строковые коды, например `"i32"`.
+`component({ hp: i32(100), active: bool(true) })` defines defaults.
+Fields without a default, such as `hp: i32`, are required. The same rules apply to `resource`.
+Since version 0.7, descriptors such as `i32`, `f32` and `bool` are callable functions.
+The `schema` still stores string codes such as `"i32"`.
 
-У `component` есть необязательный второй аргумент с начальными значениями
-всех полей. Например, `const Size = component({ width: f32, height: f32 }, { width: 1, height: 1 })`
-позволяет писать `Size()` или `Size({ width: 2 })`.
+The optional second argument to `component` supplies defaults for every field.
+For example, `const Size = component({ width: f32, height: f32 }, { width: 1, height: 1 })` lets you call
+`Size()` or `Size({ width: 2 })`.
 
-Объявляй тип один раз и используй ту же функцию в системах и при создании
-сущностей. Два вызова `component` дают разные типы даже с одинаковыми полями.
-`component({})` создаёт метку. Например, `Frozen({})` можно проверить через
-`With(Frozen)` или `Without(Frozen)` в списке аргументов `Query`.
+Declare each type once and reuse the same function in systems and when spawning entities.
+Two calls to `component` create distinct types even when their fields match.
+`component({})` defines a marker. Test for a marker such as `Frozen({})` by including
+`With(Frozen)` or `Without(Frozen)` in a `Query`.
 
-| Поля | Тип TS | Значения |
+| Fields | TS type | Values |
 |---|---|---|
-| `i32`, `u32` | `number` | Целые в диапазоне соответствующего типа |
-| `f32`, `f64` | `number` | Конечные числа. При записи `f32` округляется до одинарной точности |
-| `i64`, `u64` | `bigint` | 64-битные целые со знаком и без знака |
-| `bool` | `boolean` | `true` или `false` |
+| `i32`, `u32` | `number` | Integers within the corresponding type's range |
+| `f32`, `f64` | `number` | Finite numbers. Writes to `f32` round to single precision |
+| `i64`, `u64` | `bigint` | Signed and unsigned 64-bit integers |
+| `bool` | `boolean` | `true` or `false` |
 
-Схема плоская. Строки, массивы и вложенные объекты пока не поддерживаются.
+Schemas are flat. Strings, arrays and nested objects are currently unsupported.
 
-## Мир и сущности
+## Worlds and entities
 
-| Вызов | Результат |
+| Call | Result |
 |---|---|
-| `world.spawn(...values)` | Новая сущность. Аргументы необязательны. При повторном типе остаётся последнее значение |
-| `world.alive(e)` | Жива ли сущность именно в этом мире |
-| `world.get(e, Health)` | Снимок для чтения или `undefined` |
-| `world.insert(e, Health({ hp: 10 }))` | Добавляет или заменяет компонент. Возвращает `false` для недействительной сущности |
-| `world.remove(e, Health)` | Прежнее значение или `undefined` |
-| `world.despawn(e)` | Удаляет сущность со всеми компонентами. Возвращает `false`, если сущность недействительна |
-| `world.clearTrackers()` | Сдвигает начало наблюдения за изменениями для всех систем мира |
-| `world.close()` | Освобождает состояние и буфер обмена. Повторный вызов безопасен |
+| `world.spawn(...values)` | Creates an entity. All arguments are optional. For repeated types the last value wins |
+| `world.alive(e)` | Checks whether the entity is alive in this world |
+| `world.get(e, Health)` | Returns a read-only snapshot or `undefined` |
+| `world.insert(e, Health({ hp: 10 }))` | Adds or replaces the component. Returns `false` for an invalid entity |
+| `world.remove(e, Health)` | Returns the previous value or `undefined` |
+| `world.despawn(e)` | Removes the entity and all components. Returns `false` for an invalid entity |
+| `world.clearTrackers()` | Advances the change tracking baseline for all systems in this world |
+| `world.close()` | Releases the state and transfer buffer. Repeated calls are safe |
 
-Храни объект сущности, возвращённый `spawn`. Числовой индекс может повториться
-после удаления. Старая ссылка и ссылка из другого мира не дают доступа к новой сущности.
+Keep the entity object returned by `spawn`. Numeric indices can be reused after removal.
+Stale references and references from another world cannot access the new entity.
 
-## Запросы и системы
+## Queries and systems
 
-Передай в `system` объект с запросами. Обработчик получит объект с теми же
-именами, а за каждым именем будет итерируемая выборка. В примере выше
-`heroes` даёт пары `[health, regen]`, а `all` даёт строки `[health]`.
-Поля можно извлекать в любом порядке. Для одного запроса достаточно передать
-его первым аргументом.
+Pass an object of queries to `system`. Its callback receives an object with the same keys, each holding an iterable result.
+In the example above, `heroes` yields `[health, regen]` pairs and `all` yields `[health]` rows.
+Destructure the fields in any order. For a single query, pass it directly as the first argument.
 
 ```ts
 import { Mut, Query, component, f64, system } from "hemoglobin-engine"
@@ -525,28 +465,23 @@ const movement = system(Query(Mut(Position), Velocity), movers => {
 })
 ```
 
-- `world.runSystem(s)` вызывает функцию один раз и возвращает её результат,
-  даже когда выборки пусты. Число запросов и компонентов в строке задаёт игра.
-- `Query(Entity, Mut(Health), Regen, With(Player), Without(Frozen))`
-  возвращает строки `[e, health, regen]`. Порядок столбцов задают аргументы
-  с данными. Фильтры можно располагать между ними. Повтор одного типа в
-  столбцах данных вызывает ошибку.
-- `Mut(T)` разрешает запись. Компонент `T` без маркера доступен только для чтения.
-  Запросы в одной системе видят изменения при следующем чтении того же
-  компонента. Уже выданные снимки для чтения сохраняют прежнее значение.
-  Обходить выборку можно несколько раз в пределах вызова.
-- Прежние имена `query`, `mut`, `entity`, цепочки фильтров и позиционная
-  запись `system(q1, q2, (first, second) => …)` продолжают работать.
-  Например, `query(entity).changed(Health)` эквивалентен `Query(Entity, Changed(Health))`.
-- Структурные изменения, закрытие мира и вложенный запуск в том же мире
-  запрещены во время системы. Для удаления собери сущности в массив,
-  верни его из системы и вызови `despawn` после `runSystem`.
-- Для `world.runSystem` функция должна завершаться синхронно. Движок проверяет все изменяемые
-  значения перед записью. Если функция выбросила исключение или одно из
-  значений не прошло проверку, правки компонентов этой системы отбрасываются.
-  Внешние действия JS, например отрисовка, сохраняются.
+- `world.runSystem(s)` calls the function once and returns its result, even for empty queries.
+  The game determines the number of queries and components per row.
+- `Query(Entity, Mut(Health), Regen, With(Player), Without(Frozen))` yields `[e, health, regen]`.
+  Data arguments determine column order. Filters may go between them. Duplicate data columns of the same type cause an error.
+- `Mut(T)` grants write access. A bare component `T` is read-only. Subsequent reads in the same system see changes
+  to that component. Previously issued read-only snapshots keep their old values.
+  You can iterate the same result multiple times within a call.
+- The existing names `query`, `mut`, `entity`, chained filters and positional syntax
+  `system(q1, q2, (first, second) => …)` still work.
+  For example, `query(entity).changed(Health)` is equivalent to `Query(Entity, Changed(Health))`.
+- During a system call, direct structural changes, closing the world and nested runs on that world are prohibited.
+  To remove entities, you can collect them in an array, return the array and call `despawn` after `runSystem`.
+- The callback for `world.runSystem` must finish synchronously. The engine validates all mutable values before writing them.
+  If the function throws or any value fails validation, the engine discards the system's component edits.
+  External JS side effects such as drawing remain visible.
 
-## Фильтры изменений
+## Change filters
 
 ```ts
 import { Added, Changed, Entity, Mut, Query, Removed, component, i32, system } from "hemoglobin-engine"
@@ -563,33 +498,29 @@ const update = system({
 })
 ```
 
-В [готовом примере](examples/changes.ts) одна и та же система вызывается
-несколько раз. Храни объект `system(...)` между вызовами. Для каждого мира он
-помнит свой последний успешный запуск через `world.runSystem` или `Schedule`.
-До первого вызова учитывается вся история с момента создания мира. Вызови
-`world.clearTrackers()` после загрузки сцены, чтобы пропустить начальные события
-сразу для всех систем.
+The [example](examples/changes.ts) calls one system repeatedly. Keep the `system(...)` object between calls.
+It remembers the last successful `world.runSystem` or `Schedule` run for each world.
+The first call sees the full history since world creation. Call `world.clearTrackers()` after loading a scene
+to skip initial events for all systems.
 
-- `Added(T)` выбирает новые компоненты, включая добавленные при `spawn`.
-  `Changed(T)` учитывает также замены через `insert` и каждую выданную
-  строку с `Mut(T)`, даже если значение осталось прежним.
-- `Removed(T)` выбирает живые сущности после снятия компонента. Повторное
-  добавление сбрасывает отметку удаления. Уничтожение сущности очищает её историю.
-- Все условия должны выполняться одновременно. Для нескольких типов укажи
-  несколько маркеров, например `Query(Entity, Changed(Health), With(Player))`.
-  Результат содержит только `[e]`. Для чтения здоровья укажи
-  `Query(Entity, Health, Changed(Health))`, для записи — `Query(Entity, Mut(Health), Changed(Health))`.
-- Отбор выполняется в WASM до вызова системы. Worker получает только
-  запрошенные столбцы. Для `Changed(T)` планировщик учитывает конфликт
-  с `Mut(T)`. Свяжи наблюдателя с писателем через `.after(writer)`,
-  чтобы видеть его изменения в том же проходе.
+- `Added(T)` selects newly added components, including those added at spawn.
+  `Changed(T)` also includes replacements through `insert` and every row yielded with `Mut(T)`,
+  even if its value stayed the same.
+- `Removed(T)` selects live entities that lost a component. Adding it back clears the removal marker.
+  Despawning an entity clears its history.
+- All conditions must hold. To filter on multiple types, use multiple markers, as in
+  `Query(Entity, Changed(Health), With(Player))`. This returns only `[e]`.
+  To read health, use `Query(Entity, Health, Changed(Health))`.
+  To write it, use `Query(Entity, Mut(Health), Changed(Health))`.
+- WASM filters rows before the system runs. A worker receives only the requested columns.
+  The scheduler treats `Changed(T)` as conflicting with `Mut(T)`.
+  Use `.after(writer)` on the observer to see the writer's changes in the same pass.
 
 ## Schedule
 
-Для работы на разных ядрах экспортируй системы из отдельного ES-модуля.
-Метод `.inWorker(import.meta.url, "heal")` указывает модуль и имя экспорта.
-Один и тот же файл загружается в основном потоке и в каждом Worker, поэтому
-создание мира и запуск игры держи в точке входа приложения.
+To use multiple CPU cores, export systems from a separate ES module.
+`.inWorker(import.meta.url, "heal")` specifies the module and export name.
+The main thread and every worker load the same file. Keep world creation and game startup in the application entry point.
 
 ```ts
 // systems.ts
@@ -632,42 +563,35 @@ try {
 }
 ```
 
-Скомпилируй оба файла в ES-модули или запусти готовый
-[пример](examples/schedule.js) через `node examples/schedule.js`.
-В браузере отдай файлы через HTTP вместе с `dist/worker.js` и остальными
-модулями пакета. В Node.js используется `worker_threads`. Рабочие потоки
-переиспользуются до `world.close()`.
+Compile both files to ES modules or run the [example](examples/schedule.js) with `node examples/schedule.js`.
+In browsers, serve the files over HTTP alongside `dist/worker.js` and the other package modules.
+Node.js uses `worker_threads`. The world reuses workers until `world.close()`.
 
-- Обычные замыкания работают в основном потоке. Асинхронные системы могут
-  перекрываться во время `await`. Для параллельных вычислений на CPU нужен
-  `.inWorker(...)`. Вызов `world.runSystem` всегда остаётся локальным и синхронным.
-- `new Schedule(n)` ограничивает число одновременно выполняющихся систем.
-  По умолчанию берётся `navigator.hardwareConcurrency`, минимум два места.
-  Для последовательного запуска используй `new Schedule(1)`.
-- Два чтения одного типа совместимы. `Mut` исключает одновременное чтение или
-  запись этого типа во всех запросах. `With` и `Without` проверяют только наличие.
-  Порядок гарантируют только `before` и `after`. Методы можно соединять в цепочки.
-  Цикл, отсутствующая система или повтор обнаруживаются до запуска.
-- Во время `run` используй объявленные запросы. Получить компонент через
-  `world.get`, изменить состав мира или запустить другой проход в этом же мире
-  можно после завершения. Worker получает копии столбцов, а идентификаторы
-  сущностей в нём действуют только в текущем вызове. Результаты функций игнорируются.
-- После проверки изменений система публикует их перед запуском зависимых систем.
-  При ошибке новые задачи не стартуют. `run` ждёт уже начатые задачи и отклоняет
-  Promise. Изменения успешно завершённых систем сохраняются.
+- Ordinary closures run on the main thread. Async systems can overlap during `await`.
+  Use `.inWorker(...)` for parallel CPU work. `world.runSystem` always runs locally and synchronously.
+- `new Schedule(n)` limits concurrent systems. The default uses `navigator.hardwareConcurrency` with a minimum of two slots.
+  Use `new Schedule(1)` for sequential execution.
+- Two reads of a type are compatible. `Mut` excludes concurrent reads and writes of that type across all queries.
+  `With` and `Without` only check membership. Only `before` and `after` guarantee ordering. Both are chainable.
+  The scheduler detects cycles, missing systems and duplicates before execution.
+- During `run`, access data through the declared queries. Wait for completion before using `world.get`,
+  changing the structure of the world directly or starting another pass on that world.
+  Workers receive copies of columns, with entity IDs valid only for the current call. Return values are ignored.
+- After validation, the system publishes its changes before dependent systems start.
+  On failure the scheduler stops launching tasks. `run` waits for active tasks and rejects the Promise.
+  Changes from successful systems persist.
 
-## Устройство и сборка из репозитория
+## Architecture and building from source
 
-Веб-мир использует общие с нативным движком сущности и разреженные пулы
-Blood. Динамические схемы TS хранятся в отдельных пулах. Они не регистрируют
-одноимённые типы Blood. Подбор сущностей выполняется в WASM. Адаптер
-передаёт значения динамических компонентных схем пакетами. Нативные пулы
-доступны через короткоживущие представления памяти. Файлы [bridge](bridge/)
-открывают адаптеру адреса массивов Blood только в сборке веб-модуля. Для массового доступа используй запросы вместо
-вызова `get` на каждой строке.
+The web world shares entities and sparse Blood pools with the native engine.
+Dynamic TS schemas use separate pools and do not register Blood types with matching names.
+WASM selects entities. The adapter transfers dynamic component data in batches
+and accesses native pools through short-lived memory views.
+The [bridge](bridge/) exposes Blood array addresses only in web module builds.
+Use queries for bulk access to avoid calling `get` on each row.
 
-Для сборки нужны Node.js, npm, Blood 0.0.28, Clang с целью wasm32 и wasm-ld.
-Можно указать пути в `WASM_CC` и `BLOOD_WASM_LD`. Из каталога `web/` выполни
+Building requires Node.js, npm, Blood 0.0.28, Clang with a wasm32 target and wasm-ld.
+Set `WASM_CC` and `BLOOD_WASM_LD` to override the tool paths. From `web/` run the following commands.
 
 ```sh
 npm ci
@@ -681,5 +605,5 @@ node examples/schedule.js
 npm pack
 ```
 
-`npm test` собирает WASM и ES-модули, проверяет типы и запускает тесты
-с настоящим движком в Node.js. Для сборки без тестов есть `npm run build`.
+`npm test` builds WASM and ES modules, checks types and runs tests with the real engine in Node.js.
+Use `npm run build` to build without running the tests.

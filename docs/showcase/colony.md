@@ -1,65 +1,54 @@
 # Low Orbit
 
-Орбитальная станция, восемь человек и открытый космос за тонкой стенкой.
-Партия начинается в штатном режиме. Игрок следит за жителями, выбирает
-отсеки, инициирует аварийную разгерметизацию, перекрывает двери и возвращает
-восточную часть базы к пригодному для дыхания состоянию.
+Eight crew members live on an orbital station with only a thin hull between them and space.
+The game starts under normal conditions. The player monitors the crew, inspects compartments,
+triggers a breach, closes doors and restores breathable air in the eastern half of the station.
 
-## Читаемость
+## Visual design
 
-На [скриншотах разработчиков RimWorld](https://rimworldgame.com/) хорошо видны
-три приёма. Камера сверху даёт видеть соседние комнаты, постройки узнаются
-по обстановке, а имена на карте можно сопоставить с портретами команды.
-Для станции нарисованы собственные отсеки, оборудование, космонавты и пульт.
-Игровые объекты располагаются на сетке 42 × 22. Гидропоника, медблок,
-рубка и реактор занимают северную часть, каюты, камбуз, мастерская и грузовой
-трюм — южную. Между ними проходит коридор с четырёхстворчатым шлюзом.
+[Screenshots from the RimWorld developers](https://rimworldgame.com/) illustrate three useful techniques.
+An overhead camera reveals adjoining rooms, furnishings distinguish room functions and map labels match crew portraits.
+The station has original compartments, equipment, astronauts and controls.
 
-## Атмосфера
+Objects occupy a 42 × 22 grid. Hydroponics, the medbay, the bridge and the reactor are on the north side.
+Quarters, the galley, the workshop and the cargo hold are on the south side.
+A corridor with a four-panel airlock separates them.
 
-Одна открытая клетка представляет один и тот же объём при постоянной
-температуре. В ней хранятся парциальные давления кислорода, инертного газа
-и CO₂. Их сумма даёт полное давление. Рёбра между соседними клетками
-пропускают газ пропорционально разности парциальных давлений.
-Обмен рассчитывается по снимку предыдущего шага, один раз для каждого ребра.
-Из одной клетки уходит ровно столько газа, сколько приходит в другую.
-Закрытая дверь блокирует поток. Экипаж употребляет O₂ и выделяет CO₂.
-Пробоина соединяет восточную часть коридора с вакуумом.
+## Atmosphere
 
-Это упрощённая диффузионная модель. Она не решает уравнения газодинамики
-и не прогнозирует безопасность настоящего космического аппарата.
-Режим карты давления раскрашивает каждую клетку по её текущему состоянию.
-Панель замера даёт численное значение и содержание кислорода.
+Every open tile represents the same volume at a fixed temperature. It stores partial pressures for oxygen,
+inert gas and CO₂. Their sum gives total pressure. Gas flows between adjacent tiles in proportion
+to each gas's partial pressure difference. Each edge is evaluated once from a snapshot of the previous step.
+The amount leaving one tile equals the amount entering the other.
+A closed door blocks flow. Crew members consume O₂ and release CO₂.
+A breach exposes the eastern corridor to vacuum.
 
-## Игровой цикл и моды
+This simplified diffusion model neither solves fluid dynamics equations nor predicts the safety of a real spacecraft.
+The pressure map colors each tile according to its current state.
+The sensor panel shows numerical pressure and oxygen readings.
 
-1. Выбрать восточную часть коридора. Открыть пробоину и посмотреть на
-   фронт падения давления и струю истекающего газа.
-2. Закрыть шлюз. Западная половина сохраняет воздух. Открытие дверей
-   к восточным отсекам понижает давление в них.
-3. Поставить заплату вручную либо открыть Mods и загрузить аварийный мод
-   на Blood. Он устанавливает заплату и ускоряет подачу воздуха. Обновляется
-   код системы в существующей памяти с теми же жителями и остатками газов.
-4. Восстановить давление и открыть шлюз. Снова выбрать штатную систему.
-   Проверить паузу и ускоренное время.
+## Gameplay and mods
 
-## Как увидеть действие мода
+1. Select the eastern corridor. Open a breach and watch pressure drop across the deck as gas jets into space.
+2. Seal the airlock. The western half retains its air. Opening doors to the eastern rooms reduces their pressure.
+3. Patch the hull manually or open **Mods** and load the emergency Blood mod.
+   It seals the hull and speeds up air replenishment. The system code changes in place,
+   preserving crew members and the remaining gases.
+4. Restore pressure, open the airlock and switch back to the standard system. Test pause and accelerated time.
 
-После закрытия шлюза восточный отсек по-прежнему теряет воздух через пробоину.
-В меню выберите **Rapid Patch**. При активации запоминается показание датчика
-на клетке у отверстия. После первого шага нового модуля исчезает поток газа,
-на месте пробоины появляется заплата с отметкой SEALED. Шкала показывает
-начальное и текущее давление именно этой клетки. При достижении 100,5 кПа
-панель сообщает о восстановлении. За время съёмки показание меняется
-приблизительно с 11 до 101 кПа. Это показания модели в игре.
+## Seeing the mod in action
 
-**Closed Loop** преобразует углекислый газ в кислород, сохраняя общий объём
-газа без внешней подпитки. При пробоине этот режим не ставит заплату.
-**Standard** возвращает медленную штатную подачу воздуха после ручного ремонта.
+The eastern compartment keeps losing air after you close the airlock.
+Select **Rapid Patch**. On activation, the game saves the sensor reading from the tile beside the hole.
+After the new module's first step the gas jet disappears and a patch marked SEALED covers the breach.
+The gauge compares the initial and current pressure at that tile.
+The panel reports recovery at 100.5 kPa. During the recording the simulated reading rises from about 11 to 101 kPa.
 
-## Проверки
+**Closed Loop** converts carbon dioxide into oxygen while preserving the total amount of gas without external supply.
+It leaves any breach open. **Standard** restores normal slow replenishment after a manual repair.
 
-Закрытая система без источников сохраняет количество каждого газа.
-Двери изолируют оба направления. Давление в зоне пробоины падает раньше,
-чем в удалённых помещениях. Аварийный мод восстанавливает давление без
-пересоздания карты. При ошибке загрузки старый мод остаётся в работе.
+## Checks
+
+A closed system without sources conserves the amount of each gas.
+Doors isolate both directions. Pressure drops near the breach before it drops in distant rooms.
+The emergency mod restores pressure without recreating the map. A failed load leaves the previous mod running.

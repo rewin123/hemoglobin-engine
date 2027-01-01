@@ -1,19 +1,25 @@
-# 100 000 птиц в одном мире
+# 100,000 birds in one world
 
-## Замысел
+## Concept
 
-В кадре стая летит над ландшафтом. Несколько птиц проходят рядом с камерой, и по движению крыльев легко различить силуэты. На фоне силуэтов виден общий узор стаи. В этот момент зритель уже понимает, что означает число 100 000 в углу экрана.
+A flock flies over the landscape. A few birds pass close enough for their wing movements to be clear.
+The rest trace the shape of the flock in the distance, giving the on-screen count of 100,000 a sense of scale.
 
-## Сценарий
+## Sequence
 
-1. Начать с работающей сцены. Показать число птиц и время последнего шага симуляции.
-2. Открыть редактор рядом с полётом. Выделить коэффициент горизонтальной скорости в системе Blood и изменить его с `1.0` на `20.0`.
-3. Собрать систему в браузере. Стая ускоряется с текущих позиций, фон остаётся прежним. Снова показать всю сцену.
-4. Дать зрителю повторить эксперимент. При опечатке подсветить место ошибки, оставить прежнюю систему активной и сохранить введённый текст.
+1. Start with a running scene. Show the bird count and the time taken by the latest simulation step.
+2. Open the editor next to the flock. Highlight the horizontal speed multiplier in the Blood system and change `1.0` to `20.0`.
+3. Compile the system in the browser. The birds accelerate from their current positions while the background stays unchanged.
+   Return to the full scene.
+4. Let viewers repeat the experiment. If they make a typo, highlight its location, keep the previous system active and preserve the edited text.
 
-## Устройство
+## Implementation
 
-Каждой птице соответствуют одна сущность, положение и скорость. Скорость в примере задаётся в единицах в секунду. Хост передаёт длительность такта в секундах. Поворот модели, взмах крыльев и камера относятся к визуализации. Рендер Canvas 2D проецирует координаты полёта на несколько лент. Удалённые птицы рисуются точками, у ближайших меняется положение крыльев. У ласточек на переднем плане видны раздвоенный хвост, грудь и маховые перья. Крылья сгибаются в локте и запястье. При ускорении меняется горизонтальный шаг движения птиц, взмахи и фон сохраняют свой ритм.
+Each bird has an entity, position and velocity. Velocity is in units per second. The host supplies a time step in seconds.
+The renderer handles model rotation, wing beats and the camera. Canvas 2D projects flight coordinates onto several bands.
+Distant birds appear as dots. Nearby swallows have articulated wings, forked tails, visible breasts and flight feathers.
+The wings bend at the elbows and wrists. Speeding up changes the horizontal displacement per step.
+Wing beats and background motion keep their original rhythm.
 
 ```blood
 @derive(System)
@@ -26,10 +32,13 @@ pub fn fly(birds: Query<(Mut<Transform>, LinearVelocity)>, dt: f32) {
 }
 ```
 
-Компилятор получает текст и схемы компонентов. Получившийся модуль WASM выполняет цикл по совпадающим строкам в памяти мира. Хост связывает параметры с колонками в порядке запроса и меняет функцию между тактами после успешной проверки модуля. Пересборка не создаёт сущности повторно. В демонстрации используется прямолинейное движение без поиска соседей.
+The compiler takes source text and component schemas. The resulting WASM module loops over matching rows in world memory.
+The host binds parameters to columns in query order and swaps functions between ticks once the new module passes validation.
+Recompiling preserves existing entities. The demo uses straight-line motion without a neighbor search.
 
-## Проверка перед записью
+## Pre-recording checks
 
-- Счётчик берёт число обработанных сущностей из мира. У всех 100 000 птиц есть обе колонки в одном порядке.
-- После замены системы при одинаковой скорости приращение x увеличивается в 20 раз. Координаты y и z и состав стаи сохраняют прежнее поведение.
-- Измерять вызов системы отдельно от подготовки моделей, рендера и записи видео. Бенчмарк всегда использует исходную систему с `1.0`.
+- Read the number of processed entities from the world. Both columns must contain all 100,000 birds in matching order.
+- With the same input velocity, replacing the system must multiply the x increment by 20.
+  Movement along y and z and flock membership must remain unchanged.
+- Time the system separately from model setup, rendering and recording. Always benchmark the original system with `1.0`.

@@ -1,37 +1,42 @@
-# Сравнение хранилищ ECS
+# ECS storage comparison
 
-Самостоятельный пакет Blood 0.0.28. Все четыре прототипа используют одинаковые
-пары координат и скоростей из двух i64. Наборы статусов представлены пустыми тегами.
+This standalone package uses Blood 0.0.28. All four prototypes represent
+positions and velocities with two `i64` values each. Empty tags represent
+status flags.
 
-- [Archetype](src/archetype.blood) хранит таблицы по точной маске. Два плана запросов кэшируются, переход выбирается по маске через Map.
-- [Sparse](src/pools.blood) хранит отдельные плотные массивы с обратными индексами.
-- **Grouped** выравнивает позиции и скорости в начале массивов. Статусы хранятся отдельно как Sparse Set.
-- **Bitset** использует ту же группу движения и отдельные битовые маски статусов.
+- [Archetype](src/archetype.blood) stores tables by exact mask, caches two
+  query plans, and looks up transitions by mask in a `Map`.
+- [Sparse](src/pools.blood) uses separate dense arrays with reverse indices.
+- **Grouped** aligns positions and velocities at the start of their arrays
+  and stores statuses separately in sparse sets.
+- **Bitset** uses the same movement group and separate bit masks for statuses.
 
-Все варианты используют [общий набор операций](src/world.blood). ID в эксперименте плотные,
-выдаются последовательно. В основном движке реализованы дополнительные проверки поколения
-и автоматическая группировка пар. Его время измеряется [отдельно](../movement.blood).
+All variants implement the [same operations](src/world.blood). The experiment
+assigns dense, sequential IDs. The main engine adds generation checks and
+automatic grouping of component pairs. It has a [separate benchmark](../movement.blood).
 
-## Запуск из каталога benchmarks/storage
+## Running from benchmarks/storage
 
 ```sh
 blood check
 blood lint
 blood test --engine native
 node run.mjs
-# С WebAssembly, если системный Clang не поддерживает wasm32
+# Include WebAssembly when the system Clang lacks wasm32 support
 WASM_CC=/path/to/wasi-sdk/bin/clang BLOOD_WASM_LD=/path/to/wasi-sdk/bin/wasm-ld node run.mjs --web
 ```
 
-Оба запуска перезаписывают [summary.csv](results/summary.csv) и [samples.json](results/samples.json).
-Первый сохраняет только нативные результаты. Node.js запускает процессы последовательно,
-сверяет контрольные суммы и собирает статистику. Все хранилища и системы написаны на Blood.
+Both commands overwrite [summary.csv](results/summary.csv) and
+[samples.json](results/samples.json). The first saves only native results.
+Node.js runs the processes sequentially, checks the checksums, and collects
+statistics. All storage implementations and systems use Blood.
 
-## Результаты на Apple M4
+## Results on Apple M4
 
-Медиана такта в мкс. Для lifecycle показан полный цикл, для wasm включена запись координат в линейную память.
+The table shows median tick times in microseconds. The lifecycle row covers
+the full cycle. The wasm row includes writing coordinates to linear memory.
 
-| Сценарий | Сущностей | Archetype | Sparse | Grouped | Bitset |
+| Scenario | Entities | Archetype | Sparse | Grouped | Bitset |
 |---|---:|---:|---:|---:|---:|
 | dense | 1000000 | 662.92 | 1028.50 | 651.33 | 646.17 |
 | rare | 100000 | 3.21 | 7.46 | 3.21 | 3.17 |
@@ -52,34 +57,53 @@ WASM_CC=/path/to/wasi-sdk/bin/clang BLOOD_WASM_LD=/path/to/wasi-sdk/bin/wasm-ld 
 | parallel | 1000000 | 239.46 | 358.63 | 235.17 | 232.71 |
 | wasm | 100000 | 232.38 | 279.63 | 170.88 | 170.17 |
 
-Для плотного движения три варианта используют одинаковый цикл. Разницу в несколько
-процентов здесь стоит считать шумом. При 20 независимых тегах получилось 95 377 таблиц
-на 100 000 сущностей. Это стресс-тест фрагментации, а не прогноз для обычной игры.
-При фильтрации по шести тегам лидер менялся с Archetype на Bitset между 1 000 и 1 500
-переключениями за такт. Эта граница зависит от нагрузки и реализации.
+Three variants share the same loop for dense movement. Treat differences
+of a few percent here as noise. With 20 independent tags, the test generated
+95,377 tables for 100,000 entities. This deliberately stresses fragmentation.
+A typical game may have a very different distribution. For the six-tag filter,
+Bitset overtook Archetype between 1,000 and 1,500 toggles per tick. The
+crossover depends on the workload and implementation.
 
-## Методика
+## Methodology
 
-Apple M4, 24 ГиБ, macOS arm64, Apple Clang 16, WASI SDK 32 (Clang 22.1.0), Node.js 22.23.1.
-Нативная сборка с `BLOOD_CPU=native`, обе сборки с `--release --opt 3`.
-Четыре раунда с ротацией порядка запусков. На каждую пару сценарий/вариант
-приходится 8 тактов прогрева и 64 замера в каждом раунде. p50/p95/p99 по 256 замерам
-с округлением ранга вверх. Исходные последовательности воспроизводимы по seed в [workloads.blood](src/workloads.blood).
+The test ran on an Apple M4 with 24 GiB of memory, macOS arm64, Apple Clang 16,
+WASI SDK 32 (Clang 22.1.0), and Node.js 22.23.1. The native build used
+`BLOOD_CPU=native`. Both builds used `--release --opt 3`.
 
-- **dense** двигает всех, **rare** двигает каждую двадцатую сущность.
-- **filter** использует шесть случайных тегов. Для движения нужен тег 0 и отсутствие 1 и 2.
-- **tags** переключает 10 000 случайных тегов без движения. **churn** делает то же самое с последующей фильтрацией. Суффикс указывает другое число переключений. Повторные попадания разрешены.
-- **repack** переключает наличие скорости 10 000 раз и затем обновляет позиции. Изначально движется половина.
-- **fragment** и **fragment_query** используют 20 случайных тегов, соответственно без фильтра и с тем же фильтром.
-- **lifecycle** создаёт мир, добавляет все сущности со скоростью, читает позиции, удаляет в перемешанном порядке и освобождает мир.
-- **serial** и **parallel** обрабатывают восемь независимых миров по 125 000 сущностей, четыре с движением и четыре с гравитацией. В parallel задано `BLOOD_THREADS=4`. Это проверка разбиения работы, без планировщика зависимостей общего мира.
-- **wasm** выполняет движение и записывает 800 000 байт XY в порядке ID. JS получает Int32Array поверх памяти WASM. Копирование в отдельный массив измерено отдельно. Проверены все координаты последнего кадра в Node.js, без браузера и отрисовки.
+The order rotated across four rounds. Each scenario and variant ran for eight
+warm-up ticks and 64 timed ticks per round. Percentiles p50, p95, and p99
+use the ceiling of the rank across 256 samples. The seed in
+[workloads.blood](src/workloads.blood) reproduces the input sequences.
 
-В samples.json у каждого запуска массив samples содержит тройки «нс, выделения, байты».
-В CSV длительности указаны в нс. Пиковый RSS процесса на macOS включает служебные данные
-и заранее подготовленные операции. setup_* относится к построению мира, для lifecycle
-построение уже входит в такт. mean_* показывает среднее количество выделений и запрошенных
-байт за такт по счётчикам текущего потока. Для parallel и wasm значения опущены.
-[Отдельный повтор](src/traffic.blood) считает логические байты перемещённых позиций и скоростей
-при смене состава, без индексов, увеличения буферов и новых компонентов. Это оценка объёма
-перестановок, не аппаратный счётчик трафика памяти.
+- **dense** moves every entity. **rare** moves every twentieth entity.
+- **filter** uses six random tags. Moving requires tag 0 and excludes tags 1 and 2.
+- **tags** toggles 10,000 random tags without movement. **churn** does the
+  same and then filters. A suffix specifies a different toggle count.
+  The same target can be selected more than once.
+- **repack** toggles velocity membership 10,000 times and then updates
+  positions. Half the entities start with a velocity.
+- **fragment** and **fragment_query** use 20 random tags. The former runs
+  without a filter and the latter uses the same filter as **filter**.
+- **lifecycle** creates a world, adds all entities with velocities, reads
+  positions, removes the entities in shuffled order, and frees the world.
+- **serial** and **parallel** process eight independent worlds of 125,000
+  entities each. Four run movement and four run gravity. The parallel test
+  sets `BLOOD_THREADS=4`. This measures work partitioning without a
+  dependency scheduler for a shared world.
+- **wasm** moves entities and writes 800,000 bytes of XY data in ID order.
+  JS gets an `Int32Array` view of WASM memory. Copying to a separate array
+  is timed independently. Node.js verifies every coordinate in the last
+  frame without a browser or rendering.
+
+Each run in `samples.json` has a `samples` array of triples containing
+nanoseconds, allocations, and bytes. CSV durations are in nanoseconds.
+Peak process RSS on macOS includes bookkeeping and precomputed operations.
+The `setup_*` fields cover world creation, which is already part of the
+tick for lifecycle. The `mean_*` fields give the average allocation count
+and bytes requested per tick using current-thread counters. These fields
+are omitted for parallel and wasm.
+
+A [separate replay](src/traffic.blood) counts the logical bytes of positions
+and velocities moved as membership changes. It excludes indices, buffer
+growth, and new components. This estimates the amount of rearrangement.
+Measuring actual memory traffic would require hardware counters.

@@ -1,67 +1,64 @@
-# Hemoglobin за одну минуту
+# Hemoglobin in one minute
 
-[Демо для браузера](https://hemoglobin-engine.aloftlens128.chatgpt.site/)
+[Browser demo](https://hemoglobin-engine.aloftlens128.chatgpt.site/)
 
-Ролик сравнивает четыре реализации движения 100 000 птиц в одном браузере.
-Затем сравниваем нативные сборки и показываем три игровых примера.
-Для повторения браузерных опытов достаточно статического HTTP-хостинга.
-Для теста сборки потребуются нативные инструменты Blood и Rust.
+The video compares four implementations of the same movement update for 100,000 birds in one browser.
+It then compares native builds and shows three games. A static HTTP server is enough to repeat the browser experiments.
+The build test requires native Blood and Rust toolchains.
 
-| Время, с | Сцена и действие | Что проверяем |
+| Time (s) | Scene and action | What to look for |
 |---|---|---|
-| 0–4,5 | 100 000 птиц в первом кадре, четыре темы | Производительность, время и кэш сборки, компиляция в браузере, загрузка модов |
-| 4,5–6,5 | [100 000 птиц](birds.md) в исходном темпе | Запоминаем скорость ласточек относительно берега |
-| 6,5–11 | Импорт с CDN, @derive(System), крупный план правки 1.0 → 20.0 | Браузер собирает новую систему в WASM и сохраняет мир |
-| 11–14,25 | Стая во весь экран | Двадцатикратное ускорение по горизонтали при той же камере |
-| 14,25–20,5 | [Время шага](../../benchmarks/showcase/README.md) на Blood, JS, bitECS и Bevy ECS | Шаг при 1× без рендера, затем сверка координат и пикселей |
-| 20,5–26,5 | [Cloud Quarry](voxel.md) от первого лица, добыча кварца и установка меди | [Иерархия](hierarchy.md) кисти и инструмента |
-| 26,5–33 | Время чистой сборки, пересборки и размер кэша | Одинаковая задача движения без рендера, dev по умолчанию и отдельный контроль Rust без отладочных данных |
-| 33–41 | [Metro Tide](city.md), машины вблизи, отъезд камеры, падение метеора | Реакция города с 10 000 агентов |
-| 41–56 | [Low Orbit](colony.md), пробоина, шлюз, загрузка Rapid Patch | HTTP-ответ и размер WASM взяты из загрузки мода. После установки давление растёт с 11 до 101 кПа |
-| 56–60 | Возвращение к стае и адрес демо | Повторить эксперимент в браузере |
+| 0–4.5 | 100,000 birds in the first frame, four topics | Performance, build time and cache, in-browser compilation, mod loading |
+| 4.5–6.5 | [100,000 birds](birds.md) at normal speed | How quickly the swallows move relative to the shore |
+| 6.5–11 | CDN import, @derive(System), close-up of the edit from 1.0 to 20.0 | The browser compiles a new WASM system and keeps the world |
+| 11–14.25 | Full-screen flock | Horizontal speed increases twentyfold with the camera unchanged |
+| 14.25–20.5 | [Step times](../../benchmarks/showcase/README.md) for Blood, JS, bitECS and Bevy ECS | Time the 1× update without rendering, then compare coordinates and pixels |
+| 20.5–26.5 | First-person mining and copper placement in [Cloud Quarry](voxel.md) | Hand and tool [hierarchy](hierarchy.md) |
+| 26.5–33 | Clean build, rebuild and cache size | Identical movement task without rendering, default dev profiles and a separate Rust control with debug info off |
+| 33–41 | [Metro Tide](city.md), close-up of cars, zoom out, meteor strike | How a city of 10,000 agents responds |
+| 41–56 | [Low Orbit](colony.md), hull breach, airlock and Rapid Patch | Real HTTP status and WASM size from the mod load. Pressure rises from 11 to 101 kPa |
+| 56–60 | Return to the flock and show the demo URL | Try the experiment in a browser |
 
-## Порядок разработки
+## Development sequence
 
-1. На примере руки и кирки определить контракт родительских связей, порядок обновления и правила удаления. Проверить циклы, смену родителя и композицию масштаба и поворота.
-2. Для стаи и трафика дать компилятору схемы колонок. Сгенерировать цикл по строкам с типизированными доступами. Передавать число строк, адреса и скаляры за вызов. Хранить данные мира между тактами.
-3. Для модов разрешить замену кода только после проверки интерфейса и успешной инстанциации. При ошибке исходника продолжать предыдущую симуляцию.
-4. Разнести HTML и исполняемые модули на разные HTTP-источники, проверить CORS и адреса WASM относительно модулей. Проверить, что при правке нет обращения к серверу сборки.
-5. Записать работающие игры и измерить их отдельно от захвата кадров. Сопоставить размеры кэшей без установленных компиляторов, исходников зависимостей и конечных программ. Отделить браузерную компиляцию системы от нативной сборки проекта.
+1. Use the hand and pickaxe to define parent relationships, update order and removal behavior.
+   Test cycles, reparenting and composition of scale and rotation.
+2. Supply column schemas for the flock and traffic. Generate a typed loop over rows.
+   Pass the row count, addresses and scalars once per call. Preserve world data between ticks.
+3. For mods, swap code only after checking the interface and successfully instantiating the module.
+   Keep the previous simulation running on a source error.
+4. Serve the HTML and executable modules from different HTTP origins. Check CORS and module-relative WASM URLs.
+   Verify that editing the source makes no request to a build server.
+5. Record the running games separately from the measurements. Exclude installed compilers, dependency sources
+   and final executables from the cache comparison. Distinguish browser compilation of a system from a native project build.
 
-Показываем возможности экспериментального численного профиля Blood.
-Контрольный пример Bevy использует только bevy_ecs. График не сравнивает
-рендереры, размеры игровых миров или возможности публикации Bevy в вебе.
+The demos use the experimental numeric Blood profile. The Bevy comparison uses only `bevy_ecs`.
+The chart makes no claims about renderers, world sizes or Bevy's web deployment capabilities.
 
-## Монтаж и воспроизведение
+## Editing and playback
 
-Ролик длится 60 секунд, 1280 × 720, 24 кадра в секунду. Игра получает
-время кадра через render(t). Демонстрационные действия используют игровую
-логику с заранее заданными моментами. Титры и курсор поверх кадров добавлены
-при записи. Для двух игровых вставок оставлены короткие шутки о метеоре
-и просьбе открыть окно на орбитальной станции. Цифры для таблиц
-собраны отдельными прогонами. Частота кадров ролика выбрана при монтаже.
+The 60-second video runs at 1280 × 720 and 24 frames per second. Each game receives a frame timestamp through `render(t)`.
+Scripted actions invoke game logic at specified times. Recording adds captions and a cursor.
+Two game scenes include jokes about the meteor and opening a window on the station.
+The tables use separate benchmark runs. The video frame rate is an editing choice.
 
-На вкладке Murmuration откройте Edit Blood и выберите 20× flight либо
-SIMD example. Нажмите Compile & run. Кнопка Benchmark создаёт
-отдельные стаи и всегда сравнивает исходные уравнения до правок.
-В Cloud Quarry перетаскивайте мышь для осмотра, выбирайте инструмент
-клавишами 1–5. Нужен WebGL 2. В Metro Tide приблизьте улицу и нажмите
-Meteor. В Low Orbit воспроизведите сцену действиями Breach,
-Seal airlock, Mods, Rapid Patch, Open airlock.
+In Murmuration, open **Edit Blood**, select **20× flight** or **SIMD example** and click **Compile & run**.
+**Benchmark** creates separate flocks and always runs the original equations.
+In Cloud Quarry, drag to look around and use 1–5 to select tools. WebGL 2 is required.
+In Metro Tide, zoom in on a street and press **Meteor**.
+In Low Orbit, select **Breach**, **Seal airlock**, **Mods**, **Rapid Patch** and **Open airlock** in order.
 
-## Повторить запись
+## Recording the video again
 
-После сборки web-пакета установите Playwright и браузер Chromium.
-При заданном DEMO_HOST записывающий сервер загружает исходник Rapid Patch
-с указанного HTTPS-хоста через curl в момент выбора мода. В кадре видны
-код HTTP и размер WASM, полученного после компиляции. Без DEMO_HOST
-используется локальный HTTP и адрес в финале не выводится.
-Ниже приведены команды из корня. Уберите переменную CHROMIUM, если
-используете браузер из Playwright. Вызов с флагом `--preview` пропускает
-промежуточные шаги и предназначен только для проверки композиции.
-Полная запись создаёт каталог frames-… с 1440 кадрами. Передайте путь
-к этому каталогу через FRAMES. Титры используют сохранённые результаты
-[браузерного и нативного тестов](../../benchmarks/showcase/README.md).
+After building the web package, install Playwright and Chromium.
+With `DEMO_HOST` set, the recording server uses curl to fetch Rapid Patch over HTTPS from that host when you select the mod.
+The overlay shows the HTTP status and size of the compiled WASM.
+Without `DEMO_HOST`, recording uses local HTTP and omits the URL from the final shot.
+
+Run the commands below from the repository root. Omit `CHROMIUM` if using Playwright's browser.
+The `--preview` flag skips intermediate steps and is only useful for checking composition.
+A full recording creates a `frames-…` directory with 1,440 frames. Set `FRAMES` to that directory before running FFmpeg.
+Captions use saved [browser and native benchmark results](../../benchmarks/showcase/README.md).
 
 ```sh
 DEMO_HOST=hemoglobin-engine.aloftlens128.chatgpt.site CHROMIUM=/usr/bin/chromium node web/tools/reel/render.cjs

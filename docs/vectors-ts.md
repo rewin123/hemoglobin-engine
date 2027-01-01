@@ -1,8 +1,8 @@
-# Векторы в TypeScript и JavaScript
+# Vectors in TypeScript and JavaScript
 
-В библиотеке `Vec3` обозначает и тип, и функцию. Она возвращает обычный объект
-`{ x, y, z }`. Поля можно менять. Методы `Vec3` принимают такие же объекты, в том
-числе координаты из `Transform` и строки `LinearVelocity`.
+`Vec3` is both a type and a function. It returns a plain `{ x, y, z }` object
+with mutable fields. The methods on `Vec3` accept objects with the same
+shape, including coordinates from `Transform` and rows of `LinearVelocity`.
 
 ```ts
 import { Vec2i, Vec3, Vec4, Transform, LinearVelocity } from "hemoglobin-engine"
@@ -17,34 +17,34 @@ const speed = LinearVelocity(velocity)
 const tile = Vec2i(7, -3)
 ```
 
-## Форматы и арифметика
+## Formats and arithmetic
 
-| Поля | Дробные числа | Целые числа со знаком | Размер строки ECS |
+| Fields | Floating point | Signed integers | ECS row size |
 | --- | --- | --- | --- |
-| `x, y` | `Vec2` | `Vec2i` | 8 байт |
-| `x, y, z` | `Vec3` | `Vec3i` | 12 байт |
-| `x, y, z, w` | `Vec4` | `Vec4i` | 16 байт |
+| `x, y` | `Vec2` | `Vec2i` | 8 bytes |
+| `x, y, z` | `Vec3` | `Vec3i` | 12 bytes |
+| `x, y, z, w` | `Vec4` | `Vec4i` | 16 bytes |
 
-Все шесть функций заполняют пропущенные координаты нулями. У каждой есть методы
-`add(a, b)`, `sub(a, b)`, `mul(a, b)` для покомпонентных операций, `scale(a, k)`
-для умножения на число и `dot(a, b)` для скалярного произведения. Векторное
-произведение `cross(a, b)` есть у `Vec3` и `Vec3i`. Операции сохраняют аргументы
-и возвращают новый объект или число.
+All six functions fill omitted coordinates with zeros. Each provides
+`add(a, b)`, `sub(a, b)`, and `mul(a, b)` for component-wise operations,
+`scale(a, k)` for scalar multiplication, and `dot(a, b)` for the dot product.
+`Vec3` and `Vec3i` also support the cross product `cross(a, b)`. Operations
+leave the inputs unchanged and return a new object or a number.
 
-Дробные координаты и промежуточные результаты округляются до `f32`.
-Целочисленные функции принимают точные целые числа JavaScript
-(`Number.isSafeInteger`). Они приводят значения и результаты к знаковому
-`i32` с переполнением по модулю 2³². Например, `Vec2i(0xffffffff, 0).x`
-равен `-1`. При вставке необработанного объекта в ECS действуют проверки
-полей компонента. Для `i32` требуется число в диапазоне от −2³¹ до 2³¹−1,
-а для `f32` — конечное значение после округления.
+Floating-point coordinates and intermediate results round to `f32`. The
+integer functions accept safe JavaScript integers (`Number.isSafeInteger`).
+They convert inputs and results to signed `i32`, wrapping modulo 2³².
+For example, `Vec2i(0xffffffff, 0).x` is `-1`. Inserting a plain object
+directly into the ECS runs the component's field checks. An `i32` field
+requires an integer from −2³¹ through 2³¹−1. An `f32` field must remain
+finite after rounding.
 
-## Вектор как компонент и система Blood
+## Using a vector component in a Blood system
 
-`Vec3.component` — самостоятельный тип компонента. Его можно добавить той же
-сущности, что и `LinearVelocity`. У них совпадают поля, а данные хранятся
-независимо. Пример ниже удваивает координаты клеток через встроенный компилятор
-браузерного профиля Blood.
+`Vec3.component` is a standalone component type. It can live on the same
+entity as `LinearVelocity`. The fields have the same names and use independent
+storage. The following example doubles cell coordinates with the built-in
+compiler for the Blood browser profile.
 
 ```ts
 import { Vec2i, bloodSystem, createWorld } from "hemoglobin-engine"
@@ -69,28 +69,28 @@ try {
 }
 ```
 
-## Где работает SIMD
+## Where SIMD runs
 
-При первом вызове арифметического метода JS синхронно создаёт экземпляр
-встроенного модуля WebAssembly SIMD128. Отдельной загрузки файла нет.
-Модуль обрабатывает четыре координаты за инструкцию, дополняя короткие
-векторы нулями. Скалярное произведение суммирует результаты слева направо.
-Нужна среда с поддержкой WebAssembly SIMD128 и разрешением на компиляцию WASM.
+The first call to an arithmetic method synchronously instantiates an
+embedded WebAssembly SIMD128 module in JS. There is no separate file to
+download. The module processes four coordinates per instruction, padding
+short vectors with zeros. The dot product sums the results from left to right.
+The environment must support WebAssembly SIMD128 and allow WASM compilation.
 
-Вызов метода из JS включает запись аргументов и получение результата.
-Для массовых обновлений компилируй весь цикл в систему. `bloodSystem`
-связывает её с запросом мира и копирует выбранные строки в буфер на время
-выполнения. При постоянном составе группы `BloodGroup` позволяет держать
-колонки в памяти WASM между тактами.
+Calling a method from JS includes the cost of writing the arguments and
+reading the result. For bulk updates, compile the whole loop into a system.
+`bloodSystem` binds the system to a world query and copies matching rows
+into a buffer for the duration of the call. With fixed group membership,
+`BloodGroup` can keep the columns in WASM memory between ticks.
 
-## Проверка ядра
+## Verifying the kernel
 
-В репозитории уже есть [сгенерированный модуль](../web/src/vectors-wasm.ts).
-После изменения [исходника на C](../web/bridge/vectors.c) обнови его из корня
-репозитория командой `node web/bridge/vectors.mjs`. Для этого нужны Clang с
-целевой платформой wasm32 и wasm-ld. Можно указать путь к Clang через
-`WASM_CC`. С аргументом генератор записывает бинарный файл для проверки
-в `wasm-objdump` из WABT.
+The repository includes the [generated module](../web/src/vectors-wasm.ts).
+After editing the [C source](../web/bridge/vectors.c), regenerate it from
+the repository root with `node web/bridge/vectors.mjs`. This requires Clang
+with the wasm32 target and wasm-ld. Set `WASM_CC` to specify the Clang path.
+Pass an argument to the generator to write a binary for inspection with
+WABT's `wasm-objdump`.
 
 ```sh
 node web/bridge/vectors.mjs /tmp/hb-vectors.wasm
