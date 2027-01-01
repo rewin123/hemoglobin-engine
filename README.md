@@ -550,3 +550,8 @@ blood build
 ```
 
 See [benchmark commands and limitations](benchmarks/README.md).
+
+## License
+
+Hemoglobin Engine is distributed under the [MIT License](LICENSE).
+Bundled third-party software retains its own licenses.
