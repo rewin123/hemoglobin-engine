@@ -12,6 +12,9 @@ pub fn fly(
     }
 }`
 
+// Keep the comparison on the original system even when the live demo is accelerated.
+export const fastFlight = flight.replace("dt * 1.0", "dt * 20.0")
+
 export const simdFlight = `@derive(System)
 pub fn fly(
     birds: Query<(Mut<Transform>, LinearVelocity)>,

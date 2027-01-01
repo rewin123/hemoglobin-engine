@@ -22,7 +22,7 @@ pub fn breathe(cells: Query<(Mut<Air>, Flow)>, dt: f32) {
 
 export const mods = [
     { name: "Standard", detail: "Slow resupply after repairs" },
-    { name: "Rapid Patch", detail: "Seal hull + refill air", url: new URL("./rapid-patch.blood.txt", import.meta.url) },
+    { name: "Rapid Patch", detail: "Seals the leak and restores air pressure", url: new URL("./rapid-patch.blood.txt", import.meta.url) },
     { name: "Closed Loop", detail: "Recycle CO₂ into oxygen", url: new URL("./closed-loop.blood.txt", import.meta.url) },
 ]
 

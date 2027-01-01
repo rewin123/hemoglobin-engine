@@ -9,7 +9,7 @@ const build = require("../../../benchmarks/showcase/build.json")
 
 const web = path.resolve(__dirname,"../..")
 const mime = { ".js":"text/javascript", ".mjs":"text/javascript", ".wasm":"application/wasm", ".txt":"text/plain" }
-const frames = [48,160,228,327,506,650,824,936,1058,1150,1248,1392]
+const frames = [48,131,183,227,246,300,390,520,592,707,824,900,915,936,957,1058,1150,1173,1248,1302,1392]
 
 async function capture() {
     const preview = process.argv.includes("--preview")

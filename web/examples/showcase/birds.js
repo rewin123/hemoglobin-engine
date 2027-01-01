@@ -1,4 +1,5 @@
-import { flight, flock, seed } from "./bench.js"
+import { swallow } from "./swallow.js"
+import { flight, fastFlight, flock, seed } from "./bench.js"
 
 const tau = Math.PI * 2
 const { sin, cos, abs, floor } = Math
@@ -112,35 +113,47 @@ function landscape() {
     return canvas
 }
 
-function wing(c, x, y, size, flap, tilt) {
+function swift(c, x, y, span, phase, bank) {
     c.save()
-    c.translate(x, y)
-    c.scale(size, size)
-    c.rotate(tilt)
+    c.translate(x,y)
+    c.rotate(bank)
+    c.scale(span,span)
+    const tip = .59*cos(phase-.7)
+    const wrist = .32*cos(phase)
     c.beginPath()
-    c.moveTo(-1.1, .09)
-    c.quadraticCurveTo(-.55, -.06, -.12, -.07)
-    c.quadraticCurveTo(-.37, -.35 * flap, -.95, -.94 * flap)
-    c.quadraticCurveTo(-.33, -.88 * flap, .2, -.09)
-    c.lineTo(.47, -.09)
-    c.quadraticCurveTo(.68, -.23, .83, -.06)
-    c.lineTo(1, -.01)
-    c.lineTo(.76, .01)
-    c.quadraticCurveTo(.53, .12, .13, .12)
-    c.quadraticCurveTo(-.16, .39 * flap, -.74, .72 * flap)
-    c.quadraticCurveTo(-.47, .2 * flap, -.27, .12)
-    c.lineTo(-1.04, .26)
+    c.moveTo(-.28,.01)
+    c.lineTo(-.63,-.09)
+    c.lineTo(-.48,.02)
+    c.lineTo(-.63,.12)
+    c.lineTo(-.23,.06)
+    c.quadraticCurveTo(-.1,.15,.29,.03)
+    c.lineTo(.44,0)
+    c.quadraticCurveTo(.31,-.16,.15,-.06)
+    c.lineTo(-.28,.01)
     c.fill()
+    for (const d of [-1,1]) {
+        c.beginPath()
+        c.moveTo(.13,0)
+        c.quadraticCurveTo(.17,d*.2-wrist,-.3+d*.12,d*.39-tip)
+        c.quadraticCurveTo(-.11,d*.23-wrist,-.23,.02)
+        c.fill()
+    }
     c.restore()
 }
 
 export async function createScene(canvas, { capture = false } = {}) {
     const sim = await flock()
     const pos = sim.data("Transform")
+    const v = sim.data("LinearVelocity")
     const c = canvas.getContext("2d")
     const bg = landscape()
     const pixels = bg.getContext("2d").getImageData(0, 0, 1280, 720)
     const sky = pixels.data.slice()
+    const tracks = new Float32Array(1600*3)
+    // Keep the closest swallows in separated flight lanes. The x offset is
+    // fixed at spawn, so the actual rate of travel comes from the WASM system.
+    const lanes = [[-75,333,116],[860,315,104],[112,168,136],[559,310,159],[265,231,224]]
+    const offsets=lanes.map(([x],i)=> x-pos[(sim.count-lanes.length+i)*10])
     let last = 0, target = 0, rise = 0, ms = 0
     const steer = event => {
         const rect = canvas.getBoundingClientRect()
@@ -152,6 +165,7 @@ export async function createScene(canvas, { capture = false } = {}) {
     return {
         count: sim.count,
         source: flight,
+        fastSource: fastFlight,
         replace: sim.replace,
         dispose() {
             canvas.removeEventListener("pointermove", steer)
@@ -161,6 +175,7 @@ export async function createScene(canvas, { capture = false } = {}) {
         render(t) {
             const dt = Math.max(0, Math.min(t - last, .1))
             last = t
+            const oldX = pos[0]
             const before = performance.now()
             sim.step(dt)
             ms = .92 * ms + .08 * (performance.now() - before)
@@ -168,33 +183,29 @@ export async function createScene(canvas, { capture = false } = {}) {
             data.set(sky)
             rise += (target - rise) * Math.min(1, dt * 5)
             // Map the flight coordinates onto several undulating ribbons in perspective.
-            const tracks = new Float32Array(1600 * 3)
+            const speed = dt > 0 ? (pos[0]-oldX)/(dt*v[0]) : 1
             for (let i = 0; i < tracks.length; i++) {
                 const layer = floor(i / 1600)
                 const x = i % 1600
-                tracks[i] = 235 + rise + 63 * layer + 79 * sin(x * .005 + t * .54 + layer * .6)
-                    + 55 * cos(x * .009 - t * .32 + layer * .95) + 22 * cos(t * 1.13 + x * .017)
+                tracks[i] = 239 + rise + 48 * layer + 61 * sin(x * .005 + t * .54 + layer * .6)
+                    + 48 * cos(x * .009 - t * .32 + layer * .95) + 22 * cos(t * 1.13 + x * .017)
             }
-            const near = []
-            for (let i = 0; i < sim.count; i++) {
+
+            for (let i = 0; i < sim.count-650; i++) {
                 const a = i * 10
                 const u = ((pos[a] % 1600) + 1600) % 1600
                 const layer = i % 3
                 const x = u - 160
                 if (x < -70 || x > 1350) continue
                 const f = pos[a + 2]
-                const spread = 49 + 41 * sin(u * .008 + t + layer)
+                const spread = 30 + 23 * sin(u * .008 + t + layer)
                 const track = tracks[layer * 1600 + floor(u)]
                 const depth = i / sim.count
                 const y = track + sin(f) * spread * .76 + sin(pos[a + 1]) * (spread * 1.33 + 11)
-                    + (depth > .993 ? 115 * cos(f) : 0)
-                if (i >= 99300) {
-                    const size = 2 + 34 * ((i - 99300) / 700) ** 23
-                    near.push([x, y, size, sin(t * (8 + (i % 5)) + f * 6), sin(f + t) * .25])
-                } else if (x >= 0 && x < 1279 && y >= 0 && y < 719) {
+                if (x >= 0 && x < 1279 && y >= 0 && y < 719) {
                     const index = (floor(y) * 1280 + floor(x)) * 4
-                    const alpha = .33 + depth * .67
-                    for (let k = 0; k < (depth < .87 ? 4 : 8); k += 4) {
+                    const alpha = .14 + depth * .37
+                    for (let k = 0; k < (depth < .96 ? 4 : 8); k += 4) {
                         data[index + k] += (30 - data[index + k]) * alpha
                         data[index + k + 1] += (21 - data[index + k + 1]) * alpha
                         data[index + k + 2] += (48 - data[index + k + 2]) * alpha
@@ -202,18 +213,47 @@ export async function createScene(canvas, { capture = false } = {}) {
                 }
             }
             c.putImageData(pixels, 0, 0)
-            c.fillStyle = "#201735"
-            for (const bird of near) wing(c, ...bird)
             c.fillStyle = "#fffac4"
             for (let i = 0; i < 155; i++) {
                 const k = (i * 753) % 197
                 const x = 878 + sin(502 * i) * (k * .39 + 33)
                 c.fillRect(x, 509 + k, 16 * (.5 + .5 * sin(t * 4 + i)), 1.5)
             }
+            // Perspective layers. Leave time and the landscape running normally
+            // when the user accelerates the system. Only flight changes speed.
+            c.fillStyle="#262039"
+            for(let i=sim.count-650;i<sim.count;i++) {
+                const a=10*i, k=i-sim.count+lanes.length
+                const phase=pos[a+2], phi=phase*7+t*(9+i%5)
+                const u=pos[a]+(k<0 ? 0 : 160+offsets[k])
+                const x=((u%1600)+1600)%1600-160
+                const relative=(i-sim.count+650)/645
+                const size=k<0?3.8+65*relative**13:lanes[k][2]
+                if(x < -size || x>1280+size) continue
+                const y=(k<0 ? 275+sin(pos[a+1])*189+sin(phase)*93+cos(x*.004+phase)*46
+                    : lanes[k][1]+32*sin(phase)+16*sin(x*.004+phase))+rise
+                const pitch=.12*cos(phase+t*.8)+.05*sin(phi)
+                const bank=.17*sin(.9*t+phase)
+                if(size<27) {
+                    swift(c,x,y,size,phi,pitch)
+                    continue
+                }
+                const draw = (xPos,alpha)=>{
+                    c.globalAlpha=alpha
+                    swallow(c,xPos,y,size,phi,bank,pitch)
+                }
+                if(abs(speed)>4) {
+                    const blur=Math.min(84,abs(speed*v[3*i])/24)*Math.sign(speed)
+                    draw(x-blur*.61,.09)
+                    draw(x-blur*.32,.2)
+                }
+                draw(x,1)
+            }
             if (!capture) {
                 c.font = "bold 34px Arial"
                 c.fillStyle = "#fff"
                 c.fillText(sim.count.toLocaleString("en-US") + " birds", 40, 641)
+                if (speed > 1.1) c.fillText(speed.toFixed(1)+"×", 295, 641)
                 c.font = "18px monospace"
                 c.fillText("BLOOD / WASM    " + ms.toFixed(2) + " ms per step", 42, 676)
             }

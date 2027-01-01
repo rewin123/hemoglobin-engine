@@ -1,6 +1,7 @@
 // A fixed axonometric camera. Ground coordinates are metres along the two street axes.
 export const pitch = 144,
     rise = 0.49
+export const strike = { x: 72, y: -216 }
 export const project = (x, y, z = 0) => [x - y, (x + y) * rise - z]
 export function seed(initial) {
     let n = initial
@@ -29,6 +30,9 @@ export function mapArt() {
     const base = layer(),
         city = layer(),
         waterline = layer()
+    const skyline = surface(560, 460, 1.55)
+    const [hitX, hitY] = project(strike.x, strike.y)
+    skyline.translate(280 - hitX, 350 - hitY)
     const rnd = seed(5822),
         choice = (list) => list[Math.floor(rnd() * list.length)]
     let c = base
@@ -276,8 +280,8 @@ export function mapArt() {
         }
     }
     const plots = []
-    function plot(x, y, z, paint) {
-        plots.push({ depth: x + y + z, paint })
+    function plot(x, y, z, paint, vulnerable = false) {
+        plots.push({ depth: x + y + z, paint, vulnerable })
     }
     function shrub(x, y, h) {
         plot(x, y, 0, () => tree(x, y, h))
@@ -344,7 +348,8 @@ export function mapArt() {
                     const bx = x + u,
                         by = y + v
                     rect("#2d475741", bx + h * 0.19, by - h * 0.1, w + h * 0.14, d + h * 0.08)
-                    plot(bx + w, by + d, 0, () => block(bx, by, w, d, h, style))
+                    const vulnerable = Math.hypot(bx+w/2-strike.x, by+d/2-strike.y) < 110
+                    plot(bx + w, by + d, 0, () => block(bx, by, w, d, h, style), vulnerable)
                     number++
                 }
                 for (let k = 0; k < 5; k++) {
@@ -389,13 +394,17 @@ export function mapArt() {
     for (const i of [-4, 0, 4]) plot(i * pitch, 94, 4, () => bridge(i))
     c = city
     plots.sort((a, b) => a.depth - b.depth)
-    for (const p of plots) p.paint()
+    for (const p of plots) {
+        c = p.vulnerable ? skyline : city
+        p.paint()
+    }
     return {
-        paint(ctx, name) {
+        paint(ctx, name, destroyed = false) {
             ctx.drawImage({ base, waterline, city }[name].canvas, -ox, -oy, width, height)
+            if (name === "city" && !destroyed) ctx.drawImage(skyline.canvas, hitX-280, hitY-350, 560, 460)
         },
         dispose() {
-            for (const ctx of [base, waterline, city]) ctx.canvas.width = 1
+            for (const ctx of [base, waterline, city, skyline]) ctx.canvas.width = 1
         },
     }
 }

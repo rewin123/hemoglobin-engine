@@ -16,6 +16,7 @@ export async function createScene(canvas,{capture=false}={}) {
     const controller=new AbortController()
     let previous=0, time=0, remainder=0, speed=1, paused=false, overlay=false
     let menu=false, pending=false, notice="", expires=-1, inspected=breach, selected=-1, action=0
+    let repair
     const signal=controller.signal
     const [hx,hy]=coord(breach+1)
     const gateClosed=()=>air.closed.has(gate[0])
@@ -28,6 +29,12 @@ export async function createScene(canvas,{capture=false}={}) {
         pending=true
         try {
             await air.load(index,signal)
+            repair=index===1 && air.leaking ? {before:air.pressure[breach],start:time} : undefined
+            if (repair) {
+                overlay=true
+                inspected=breach
+                selected=-1
+            }
             message(mods[index].name+"  /  WASM loaded")
             menu=false
         } catch(error) {
@@ -40,6 +47,7 @@ export async function createScene(canvas,{capture=false}={}) {
         selected=-1
         overlay=true
         air.puncture(!air.leaking)
+        repair=air.mod===1 && air.leaking ? {before:air.pressure[breach],start:time} : undefined
     }
     const controls=[
         {x:20,w:152,title:()=>"Pressure",active:()=>overlay,click:()=>{overlay=!overlay}},
@@ -58,8 +66,8 @@ export async function createScene(canvas,{capture=false}={}) {
             if (button) { button.click(); return }
         }
         if (menu) {
-            const i=Math.floor((y-380)/78)
-            if (x>418 && x<858 && i>=0 && i<mods.length) mod(i)
+            const i=Math.floor((y-333)/95)
+            if (x>=130 && x<=683 && i>=0 && i<mods.length && (y-333)%95<86) mod(i)
             else menu=false
             return
         }
@@ -152,6 +160,92 @@ export async function createScene(canvas,{capture=false}={}) {
             }
         }
     }
+    function repairPanel() {
+        if (!air.leaking && (!repair || time-repair.start>6.15)) return
+        const pressure=air.pressure[breach]
+        const restored=pressure>=100.5
+        const sealed=repair && !air.leaking
+        const color=sealed?mint:red
+        const x=752, y=434
+        const endpoint=hx+12
+        c.save()
+        c.lineWidth=3
+        c.strokeStyle=color
+        c.beginPath()
+        c.moveTo(endpoint,hy+30)
+        c.lineTo(endpoint,y)
+        c.stroke()
+        if (sealed) {
+            // Switch from a venting hole to a welded plate only when the
+            // replacement system has actually cleared the leak flag.
+            box(hx-2,hy-3,29,31,"#0e2432",3)
+            box(hx+1,hy,23,25,"#498e89",2)
+            box(hx+4,hy+3,17,19,"#183343",1)
+            c.beginPath()
+            c.moveTo(hx+6,hy+12)
+            c.lineTo(hx+11,hy+17)
+            c.lineTo(hx+19,hy+7)
+            c.stroke()
+            box(hx+27,hy-48,120,28,"#184736",4)
+            text("SEALED",hx+87,hy-28,17,mint,"center")
+            const age=time-repair.start
+            if (age<1.6) {
+                for (let i=0; i<2;i++) {
+                    const phase=age*.81-.3*i
+                    if (phase<0 || phase>1) continue
+                    c.globalAlpha=1-phase
+                    c.beginPath()
+                    c.arc(endpoint,hy+12,18+70*phase,0,Math.PI*2)
+                    c.stroke()
+                }
+            }
+        }
+        c.restore()
+        box(x,y,486,179,"#0b1222f7",15)
+        box(x+1,y+13,5,150,color,3)
+        text(sealed?"RAPID PATCH   /   MOD ACTIVE":"HULL BREACH   /   PRESSURE",x+27,y+36,20,color,"left",700,"monospace")
+        if (sealed) {
+            const before=String(Math.round(repair.before))
+            text(before,x+26,y+91,46,ash)
+            const gap=c.measureText(before).width
+            text("→",x+gap+47,y+89,43,color)
+            text(Math.round(pressure)+" kPa",x+gap+112,y+91,46,white)
+        } else {
+            text(Math.round(pressure)+" kPa",x+26,y+91,46,white)
+            text("of 101 kPa",x+457,y+88,23,ash,"right",500)
+        }
+        box(x+27,y+106,430,11,"#34435b",5)
+        box(x+27,y+106,430*Math.min(1,pressure/101),11,color,5)
+        const status=sealed
+            ? restored?"Hull sealed. Pressure restored.":"Hull sealed. Refilling with air…"
+            : gateClosed()?"Airlock shut. Hull still leaking.":"Air escaping into space"
+        text(status,x+27,y+155,25)
+    }
+    function modMenu() {
+        box(110,263,593,366,"#0b1222fa",16)
+        text("Atmosphere mods",136,311,32)
+        text("BLOOD → WASM",673,309,18,mint,"right",700,"monospace")
+        mods.forEach(({name,detail},i)=>{
+            const y=333+95*i, current=air.mod===i
+            const focus=i===1 && (capture||air.leaking) && !current
+            box(130,y,553,86,focus?mint:current?"#204746":"#233349",9)
+            text(name,149,y+36,27,focus?plate:white)
+            text(detail,149,y+68,21,focus?"#153a34":ash,"left",500)
+            text(current?"ON":"LOAD",659,y+35,18,focus?"#143e3c":mint,"right",700,"monospace")
+        })
+        if (capture) {
+            const progress=Math.max(0,Math.min(1,(time-6.28)/1.17))
+            c.save()
+            c.translate(617+23*progress,675-211*progress*(2-progress))
+            c.fillStyle=white
+            c.strokeStyle="#101928"
+            c.lineWidth=2.5
+            const arrow=new Path2D("M0 0 L29 22 L16 23 L24 38 L17 42 L9 26 L0 35 Z")
+            c.fill(arrow)
+            c.stroke(arrow)
+            c.restore()
+        }
+    }
     function hud() {
         box(0,0,1280,77,plate,0)
         box(0,76,1280,2,"#546476",0)
@@ -188,26 +282,16 @@ export async function createScene(canvas,{capture=false}={}) {
         }
         const status = pending?"Compiling…":time<expires?notice:air.leaking?"Hull breach detected":mods[air.mod].name+"  /  "+timeLabel(time)
         text(status,716,690,19,air.leaking?red:mint)
-        if (menu) {
-            box(401,307,478,323,"#080f19f7",11)
-            text("Atmosphere mods",425,352,27)
-            text("BLOOD",848,351,18,mint,"right",700,"monospace")
-            mods.forEach(({name,detail},i)=>{
-                const y=380+78*i, current=air.mod===i
-                box(419,y,442,70,current?"#235346":capture&&i===1?"#405874":"#233349")
-                text(name,437,y+29,22)
-                text(detail,437,y+54,17,ash,"left",500)
-                text(current?"✓":"+",836,y+45,26,mint,"right")
-            })
-        }
+        repairPanel()
+        if (menu) modMenu()
     }
     const actions=[
         [1.35,fail],
         [3.9,controls[2].click],
-        [5.85,controls[3].click],
-        [8.3,()=>mod(1)],
-        [11.45,controls[2].click],
-        [12.6,controls[0].click],
+        [5.15,controls[3].click],
+        [8.7,()=>mod(1)],
+        [12.45,controls[2].click],
+        [14.6,controls[0].click],
     ]
     return {
         air,
@@ -216,16 +300,24 @@ export async function createScene(canvas,{capture=false}={}) {
             air.dispose()
         },
         async render(t) {
+            // A sparse preview still needs the full diffusion interval before each action.
+            function advance(until) {
+                if (!paused) remainder+=Math.max(0,until-previous)*speed
+                previous=until
+                while (remainder>=stepSize) {
+                    air.step(scene.people)
+                    time+=stepSize
+                    remainder-=stepSize
+                }
+            }
             if (capture) {
-                while (action<actions.length && actions[action][0]<=t) await actions[action++][1]()
-            }
-            if(!paused) remainder+=Math.min(.25,Math.max(0,t-previous))*speed
-            previous=t
-            while (remainder>=stepSize) {
-                air.step(scene.people)
-                time+=stepSize
-                remainder-=stepSize
-            }
+                while (action<actions.length && actions[action][0]<=t) {
+                    const [at,run]=actions[action++]
+                    advance(at)
+                    await run()
+                }
+            } else previous=Math.max(previous,t-.25)
+            advance(t)
             scene.draw(c,time)
             map()
             scene.crew(c,time,air.closed,air.pressure)

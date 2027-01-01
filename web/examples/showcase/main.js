@@ -1,9 +1,9 @@
-import { benchmark, flight, simdFlight } from "./bench.js"
+import { benchmark, flight, fastFlight, simdFlight } from "./bench.js"
 
 const scenes = {
     birds: [() => import("./birds.js"), "Move the pointer to steer the flock. Edit its flight system live."],
-    voxel: [() => import("./voxel.js"), "Choose Mine or Build, then tap a block face. Use 1 and 2 to switch tools."],
-    city: [() => import("./city.js"), "Drag to explore the city. Turn on the green wave to speed up traffic."],
+    voxel: [() => import("./voxel.js"), "WASD to move, Space to jump. Drag to look, tap to use a tool. Select slots with 1–5."],
+    city: [() => import("./city.js"), "Drag to pan, scroll to zoom. Try Green wave, then launch a meteor."],
     colony: [() => import("./colony.js"), "Trigger a breach, isolate the leak, then open Mods. Click doors to toggle them."],
 }
 
@@ -53,7 +53,7 @@ async function play(key) {
         active = demo
         area.value = flight
         status.className = ""
-        status.textContent = "Change 1.0 to 2.0 to double the horizontal speed."
+        status.textContent = "Try 20× flight, then compile to accelerate the flock."
         edit.disabled = false
         const start = performance.now()
         async function draw() {
@@ -90,6 +90,14 @@ el("#reset").onclick = () => {
     area.value = flight
     status.className = ""
     status.textContent = "Compile to restore the original system."
+}
+el("#speed").onclick = () => {
+    area.value = fastFlight
+    status.className = ""
+    status.textContent = "Compile to multiply horizontal speed by 20."
+    const at = fastFlight.indexOf("20.0")
+    area.focus({ preventScroll: true })
+    area.setSelectionRange(at, at+4)
 }
 el("#simd").onclick = () => {
     area.value = simdFlight

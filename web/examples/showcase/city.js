@@ -1,5 +1,8 @@
 import { simulation } from "./simulation.js"
-import { mapArt, pitch, project, seed, surface } from "./city-map.js"
+import { mapArt, pitch, project, seed, strike } from "./city-map.js"
+
+import { paint, sprite, waterfront } from "./city-traffic.js"
+import { disaster } from "./city-impact.js"
 
 const count = 10000
 const travel = `namespace game
@@ -17,46 +20,10 @@ function ease(t) {
 const mod = (a, m) => ((a % m) + m) % m
 const screen = (n) => n.toLocaleString("en-US")
 
-function sprite(vehicle, color, axis, dir) {
-    const c = surface(26, 24, 2)
-    c.translate(13, 12)
-    function path(fill, ...points) {
-        c.beginPath()
-        for (const [x, y] of points) c.lineTo(x, y)
-        c.closePath()
-        c.fillStyle = fill
-        c.fill()
-    }
-    if (!vehicle) {
-        c.fillStyle = "#14294d66"
-        c.fillRect(0.2, -0.75, 3, 0.8)
-        c.fillStyle = "#163355"
-        c.fillRect(-0.8, -2, 1.6, 2.4)
-        c.fillStyle = color
-        c.fillRect(-1.08, -3.8, 2.16, 2.7)
-        c.fillStyle = "#f1ad79"
-        c.fillRect(-0.82, -5.3, 1.66, 1.7)
-        c.fillStyle = dir > 0 ? "#293852" : "#603c3b"
-        c.fillRect(-1, -5.6, 2, 1.05)
-    } else {
-        c.scale(axis ? -1 : 1, 1)
-        path("#1b243e91", [-6, -1], [-2, -3], [8, 1], [4, 4])
-        path(color, [-6, -2], [-2, -4], [6, 0], [2, 2])
-        path("#182f46", [-6, -2], [2, 2], [2, 3.8], [-6, -0.2])
-        path(color, [6, 0], [2, 2], [2, 3.7], [6, 1.7])
-        path("#293a51", [-4, -2], [-1, -4], [4, -1], [1, 1])
-        path(color, [-3.9, -3.2], [-1, -4.8], [2.6, -3], [0, -1.4])
-        c.fillStyle = dir > 0 ? "#fff7b8" : "#ff7052"
-        c.fillRect(2.5, 2, 1.1, 0.85)
-        c.fillRect(4.6, 0.9, 1.1, 0.85)
-    }
-    return c.canvas
-}
-
 // Route geometry stays immutable. Only current progress and velocity live in the simulation.
 function citizens(model) {
     const rnd = seed(523)
-    const colors = ["#fff7d9", "#ff7051", "#32c4f3", "#ffe353", "#132b44", "#ecf5ff", "#ff4965", "#31d8af"]
+    const colors = paint
     const sprites = []
     for (const vehicle of [false, true])
         for (const color of colors)
@@ -67,24 +34,43 @@ function citizens(model) {
     const walk = model.data("Walker")
     const speed = model.data("Move")
     const routes = []
+    const lanes = new Map()
     for (let i = 0; i < count; i++) {
         const vehicle = i < 1720
-        const axis = rnd() < 0.49
-        const dir = rnd() < 0.5 ? -1 : 1
+        const axis = i >= 108 && rnd() < 0.49
+        const dir = i < 108 ? (i%2 ? 1 : -1) : rnd() < 0.5 ? -1 : 1
         const side = rnd() < 0.5 ? -1 : 1
         let road = axis ? Math.floor(rnd() * 11) - 5 : side * (1 + Math.floor(rnd() * 5))
         if (axis && vehicle && rnd() < 0.18) road = 0
+        if (i < 108) road = -1
+        else if (vehicle && !axis && road === -1) road = -3
         const bridge = axis && road % 4 === 0
         const lane =
             road * pitch + dir * (vehicle ? 5.1 : bridge ? 11.4 : 14.5) + (rnd() - 0.5) * (vehicle ? 1.3 : 4.2)
         const low = axis && !bridge ? (side < 0 ? -pitch * 6 : pitch) : -pitch * 6
         const len = axis && !bridge ? pitch * 5 : pitch * 12
-        const pace = vehicle ? 30 + rnd() * 20 : 4.8 + rnd() * 3.3
+        const pace = i < 108 ? 32 : vehicle ? 30 + rnd() * 20 : 4.8 + rnd() * 3.3
         const icon = (vehicle ? 32 : 0) + Math.floor(rnd() * 8) * 4 + (axis ? 2 : 0) + (dir > 0 ? 1 : 0)
-        walk[i] = rnd() * len
+        walk[i] = i < 108 ? Math.floor(i/2)*32 + (dir>0? 3:12) : rnd() * len
+        const key = [axis,road,dir,low].join("/")
+        if (vehicle && i>=108) {
+            if (!lanes.has(key)) lanes.set(key,[])
+            lanes.get(key).push(i)
+        }
+        if (!vehicle) {
+            const at = low+mod(walk[i]*dir,len)
+            const margin=mod(at+pitch/2,pitch)-pitch/2
+            if (Math.abs(margin)<34) walk[i]=mod(walk[i]+dir*(Math.sign(margin||1)*34-margin),len)
+        }
         speed[i] = pace
         routes.push({ axis, dir, lane, pace, low, len, sprite: sprites[icon], vehicle })
     }
+    // Leave clearance for the first pedestrian phase on the waterfront.
+    for(const lane of lanes.values()) lane.forEach((i,j)=>{
+        const r=routes[i]
+        const at = r.axis ? -pitch+26+(j+.5)*(r.len-52)/lane.length : (j+.5)*r.len/lane.length
+        walk[i]=mod((at-r.low)*r.dir,r.len)
+    })
     return routes
 }
 
@@ -101,7 +87,19 @@ export async function createScene(canvas, options = {}) {
         green = false,
         journeys = 0,
         flash = -10
-    let focus = { x: 560, y: 410, z: 0.99 }
+    const impact = disaster()
+    let impactAt = capture ? 5.2 : Infinity
+    const view = (x,y,z) => ({x:640-x*z,y:360-y*z,z})
+    let focus = view(210,-42,4.9)
+    let zoomStart
+    function launch() {
+        if (clock - impactAt < 3 && Number.isFinite(impactAt)) return
+        impactAt = clock + 2.65
+        zoomStart = { ...focus }
+        drag.base = null
+        paused = false
+        speed = 1
+    }
     const drag = { x: 0, y: 0, base: null }
     const actions = []
     function setGreen(value) {
@@ -121,7 +119,21 @@ export async function createScene(canvas, options = {}) {
             const upcoming = pitch - mod(progress, pitch)
             const near = upcoming > 12 && upcoming < 24
             const red = mod(clock + (r.axis ? 2.7 : 0), 5.4) < 2.4
-            move[i] = r.pace * (r.vehicle ? (green ? 1.62 : near && red ? 0.04 : 0.81) : green ? 1.2 : 1)
+            let factor = r.vehicle ? (green ? 1.62 : near && red ? 0.04 : 0.81) : green ? 1.2 : 1
+            if (r.vehicle && !green && clock<2.65) {
+                if(r.axis) {
+                    const dist=(-pitch-r.low-mod(progress*r.dir,r.len))*r.dir
+                    if(dist>0 && dist<118) factor=0
+                } else if (Math.abs(r.lane+pitch)<12) factor=.81
+            }
+            if (clock >= impactAt) {
+                const at = r.low + mod(progress*r.dir,r.len)
+                const along = at-(r.axis ? strike.y : strike.x)
+                const across = r.lane-(r.axis ? strike.x : strike.y)
+                const d = along*along+across*across
+                if (d < 186*186) factor = r.vehicle ? 0 : Math.sign(along || 1)*r.dir*3.7
+            }
+            move[i] = r.pace * factor
         }
         model.step(delta)
         let total = 0
@@ -212,20 +224,27 @@ export async function createScene(canvas, options = {}) {
             c.restore()
         }
         const walker = model.data("Walker")
+        const visible = []
         for (let i = 0; i < routes.length; i++) {
             const { axis, dir, lane, low, len, sprite } = routes[i]
             const at = low + mod(walker[i] * dir, len)
             const x = axis ? lane - at : at - lane,
                 y = (lane + at) * 0.49
             if (
-                x * focus.z + focus.x < -18 ||
-                x * focus.z + focus.x > 1298 ||
-                y * focus.z + focus.y < -18 ||
-                y * focus.z + focus.y > 738
+                x * focus.z + focus.x < -20*focus.z ||
+                x * focus.z + focus.x > 1280+20*focus.z ||
+                y * focus.z + focus.y < -14*focus.z ||
+                y * focus.z + focus.y > 720+14*focus.z
             )
                 continue
-            c.drawImage(sprite, x - 13, y - 12, 26, 24)
+            if(clock >= impactAt) {
+                const dx = (routes[i].axis ? lane:at)-strike.x, dy=(routes[i].axis ? at:lane)-strike.y
+                if(dx*dx+dy*dy < 78*78) continue
+            }
+            visible.push({sprite,x,y})
         }
+        visible.sort((a,b)=>a.y-b.y)
+        for (const {sprite,x,y} of visible) c.drawImage(sprite,x-20,y-14,40,28)
         for (let i = -4; i < 5; i++)
             for (const side of [-1, 1]) {
                 const [x, y] = project(i * pitch - 13, side * pitch - 13)
@@ -255,6 +274,23 @@ export async function createScene(canvas, options = {}) {
     }
     function button(x, y, w, h, run) {
         actions.push({ x, y, w, h, run })
+    }
+    function zoom(k,x=640,y=360) {
+        zoomStart = undefined
+        const z=clamp(focus.z*k,1.05,8.5)
+        const scale=z/focus.z
+        focus={x:x+(focus.x-x)*scale,y:y+(focus.y-y)*scale,z}
+        bounds()
+    }
+    function bounds() {
+        const z=focus.z
+        focus.x=clamp(focus.x,1280-1100*z,1100*z)
+        focus.y=clamp(focus.y,720-555*z,835*z)
+    }
+    function wheel(e) {
+        if (capture) return
+        e.preventDefault()
+        zoom(Math.exp(-e.deltaY*.0016),...position(e))
     }
     function hud() {
         actions.length = 0
@@ -325,6 +361,24 @@ export async function createScene(canvas, options = {}) {
         plate(230, 590, 68, 36, 22, green ? mint : "#4c5d71")
         plate(green ? 266 : 235, 595, 26, 26, 16, green ? "#123748" : "white")
         button(32, 571, 287, 74, () => setGreen(!green))
+        if (!capture) {
+            plate(337,571,204,74,19,"#432334f5","#ff935d")
+            const ready = !Number.isFinite(impactAt) || clock - impactAt >= 3
+            text(ready?"Meteor":"Impact",414,616,23,"#fff4dc")
+            for (const [r,col] of [[16,"#f54c25"],[10,"#ffb124"],[5,"#fff5b7"]]) {
+                c.fillStyle=col
+                c.beginPath()
+                c.moveTo(379+r*1.5,608-r*1.5)
+                c.arc(379,608,r,.35,4.35)
+                c.fill()
+            }
+            button(337,571,204,74,launch)
+            plate(1100,145,148,57,18,navy)
+            text("−",1132,184,34,"white",600,"center")
+            text("+",1210,184,34,"white",600,"center")
+            button(1100,145,74,57,()=>zoom(.72))
+            button(1174,145,74,57,()=>zoom(1/.72))
+        }
         const elapsed = clock - flash
         if (elapsed < 1.1) {
             c.save()
@@ -349,6 +403,7 @@ export async function createScene(canvas, options = {}) {
             action.run()
             return
         }
+        zoomStart = undefined
         drag.base = { ...focus }
         drag.x = x
         drag.y = y
@@ -357,44 +412,57 @@ export async function createScene(canvas, options = {}) {
     function move(e) {
         if (!drag.base) return
         const [x, y] = position(e)
-        focus.x = clamp(drag.base.x + x - drag.x, 300, 960)
-        focus.y = clamp(drag.base.y + y - drag.y, 250, 670)
+        focus.x = drag.base.x + x - drag.x
+        focus.y = drag.base.y + y - drag.y
+        bounds()
     }
     function release() {
         drag.base = null
     }
+    canvas.addEventListener("wheel",wheel,{passive:false})
     canvas.addEventListener("pointerdown", down)
     canvas.addEventListener("pointermove", move)
     canvas.addEventListener("lostpointercapture", release)
     return {
         render(t) {
-            if (capture) {
-                const zoom = ease(t / 9),
-                    pan = ease((t - 2) / 8)
-                focus = { x: 390 + 296 * pan, y: 452 - 46 * pan + 21 * Math.sin(t * 0.36), z: 1.33 - 0.41 * zoom }
-            }
             const target = capture ? t : Math.min(t, last + 0.12)
             let at = last
             while (at < target - 0.00001) {
-                if (capture && !green && at >= 3.2 - 0.00001) setGreen(true)
                 const dt = Math.min(target - at, 1 / 30)
                 advance(dt)
                 at += dt
             }
             last = t
+            const age=clock-impactAt
+            if (capture) {
+                const out=ease((t-1.5)/2.25), settle=ease((t-5.3)/2.75)
+                const along=36+20*t
+                focus=view((144+along)*(1-out)+out*(172+65*settle), ((along-144)*.49-7)*(1-out)+out*(-65-4*settle),6.35-5*out+.29*settle)
+            } else if (zoomStart) {
+                const k=ease((age+2.65)/1.12)
+                const end=view(172,-65,1.35)
+                for (const key of ["x","y","z"]) focus[key]=zoomStart[key]*(1-k)+end[key]*k
+                if (k>=1) zoomStart=undefined
+            }
             c.save()
             c.setTransform(canvas.width / 1280, 0, 0, canvas.height / 720, 0, 0)
             c.fillStyle = "#a3d8df"
             c.fillRect(0, 0, 1280, 720)
             c.save()
-            c.translate(focus.x, focus.y)
+            c.translate(focus.x,focus.y)
+            if(age>0 && age<2) {
+                const shake=Math.exp(-3*age)*22
+                c.translate(shake*Math.sin(92*age),shake*Math.cos(74*age))
+            }
             c.scale(focus.z, focus.z)
             world.paint(c, "base")
             boats()
             world.paint(c, "waterline")
+            waterfront(c)
             flows()
             train()
-            world.paint(c, "city")
+            world.paint(c, "city",age>=0)
+            impact.ground(c,age)
             c.restore()
             const haze = c.createLinearGradient(0, 0, 0, 720)
             haze.addColorStop(0, "#d8f3ff7f")
@@ -403,10 +471,13 @@ export async function createScene(canvas, options = {}) {
             haze.addColorStop(1, "#08335750")
             c.fillStyle = haze
             c.fillRect(0, 0, 1280, 720)
-            hud()
+            impact.sky(c,age,focus)
+            if(capture) c.globalAlpha=1-ease((t-3.25)/.45)
+            if (!capture || t<3.7) hud()
             c.restore()
         },
         dispose() {
+            canvas.removeEventListener("wheel",wheel)
             canvas.removeEventListener("pointerdown", down)
             canvas.removeEventListener("pointermove", move)
             canvas.removeEventListener("lostpointercapture", release)

@@ -5,7 +5,7 @@ import {
     Transform, LinearVelocity, system, Query, Entity, Changed,
 } from "hemoglobin-engine"
 import { loadCompiler } from "hemoglobin-engine/compiler"
-import { flight } from "../examples/showcase/bench.js"
+import { fastFlight, flight } from "../examples/showcase/bench.js"
 
 const cc = await loadCompiler()
 
@@ -15,14 +15,14 @@ test("replace a running system without moving rows or losing the old implementat
     group.data("LinearVelocity").set([1,2,3, 0,1,0, 4,5,6])
     group.step(.5)
     assert.deepEqual(Array.from(p.slice(20,23)), [2,2.5,3])
-    group.replace(cc.compile(flight.replace("* 1.0", "* 2.0")))
+    group.replace(cc.compile(fastFlight))
     assert.equal(group.data("Transform"), p)
     assert.throws(() => group.replace(cc.compile(flight.replaceAll("LinearVelocity", "Velocity"))), /signature/)
     assert.throws(() => group.replace(cc.compile(flight.replace("v.x", "v.unknown"))), SyntaxError)
     assert.throws(() => group.step(NaN), /finite/)
     assert.throws(() => group.step(.2,.3), /finite/)
     group.step(.5)
-    assert.deepEqual(Array.from(p.slice(20,23)), [6,5,6])
+    assert.deepEqual(Array.from(p.slice(20,23)), [42,5,6])
     assert.equal(p[11], 1)
     group.close()
     assert.throws(() => group.step(1), /closed/)

@@ -40,24 +40,109 @@ module.exports = ({bench, build}) => {
         draw()
         g.restore()
     }
+    function topicIcon(index,x,y,color,t) {
+        g.save()
+        g.translate(x,y)
+        g.lineWidth=4
+        g.lineCap="round"
+        g.lineJoin="round"
+        g.strokeStyle=color
+        function stroke(d) { g.stroke(new Path2D(d)) }
+        if(index===0) {
+            g.beginPath()
+            g.arc(0,5,22,Math.PI*.87,Math.PI*2.13)
+            g.stroke()
+            const angle=-2.78+ease(t/.95)*2.22+.06*Math.sin(t*5)
+            g.beginPath()
+            g.moveTo(0,5)
+            g.lineTo(15*Math.cos(angle),5+15*Math.sin(angle))
+            g.stroke()
+            rect(-4,1,8,8,color,4)
+        } else if(index===1) {
+            for (let j=0;j<3;j++) {
+                const k=1-ease((t-j*.10)/.55)
+                g.save()
+                g.translate(0,12-j*12-9*k)
+                stroke("M-21 -4 L-21 3 C-21 14 21 14 21 3 L21 -4")
+                if(j===2) {
+                    g.beginPath()
+                    g.ellipse(0,-4,21,7,0,0,Math.PI*2)
+                    g.stroke()
+                }
+                g.restore()
+            }
+        } else if(index===2) {
+            g.beginPath()
+            g.roundRect(-24,-19,48,39,6)
+            g.stroke()
+            stroke("M-24 -9 H24 M-16 -14 h1 M-9 -14 h1")
+            g.lineWidth=3
+            stroke("M-10 0 L-16 5 L-10 10 M10 0 L16 5 L10 10 M3 -2 L-3 12")
+        } else {
+            stroke("M-13 9 C-26 9 -27 -11 -14 -12 C-8 -27 12 -24 15 -10 C30 -8 26 9 14 9")
+            g.translate(0,3*Math.sin(5*t))
+            stroke("M0 -5 V19 M-9 11 L0 20 L9 11")
+        }
+        g.restore()
+    }
+    function overview(t) {
+        const shadow=g.createLinearGradient(0,268,0,720)
+        shadow.addColorStop(0,"#0b0e2000")
+        shadow.addColorStop(.48,"#0b0e20d6")
+        shadow.addColorStop(1,"#0b0e20ff")
+        rect(0,268,1280,452,shadow)
+        float(t+.25,4.75,()=>{
+            icon(66,368,36)
+            label("HEMOGLOBIN ENGINE",110,398,22,white,700,"monospace")
+            label("Blood vs. JS, bitECS & Bevy ECS",61,477,65)
+            const topics=[
+                ["Runtime","performance",mint],
+                ["Build time","& cache","#ffbe76"],
+                ["In-browser","WASM compilation","#bda5ff"],
+                ["Online","mod loading","#77dfff"],
+            ]
+            topics.forEach(([title,detail,color],i)=>{
+                const x=63+i*294
+                g.save()
+                const progress=ease((t+.17-i*.065)/.45)
+                g.translate(0,14*(1-progress))
+                rect(x,511,272,2,"#45465d")
+                rect(x,511,Math.max(1,272*progress),3,color)
+                topicIcon(i,x+26,565,color,t)
+                label(title,x,626,30,white)
+                label(detail,x,661,29,color)
+                g.restore()
+            })
+        })
+    }
+    function flightLabel(t, duration, boosted) {
+        float(t,duration,()=>{
+            rect(52,550,499,119,"#0c1225f2",19)
+            const colour=boosted?"#ffca77":mint
+            rect(71,567,137,84,colour,12)
+            label(boosted?"20×":"1×",139,628,52,ink,800,"Arial","center")
+            label("100,000 birds",231,602,37)
+            label(boosted?"After recompiling":"Original speed",232,637,24,colour,600)
+        })
+    }
     function code(line,x,y) {
-        const tokens = line.split(/(@derive\(System\)|\b(?:pub|fn|mut|Query|Mut|Transform|LinearVelocity|dt|f32|fly)\b|[12]\.0|=>|\+=)/)
+        const tokens = line.split(/(@derive\(System\)|\b(?:pub|fn|mut|Query|Mut|Transform|LinearVelocity|dt|f32|fly)\b|(?:1|20)\.0|=>|\+=)/)
         for(const part of tokens){
             let color="#ebf2ff"
             if (part.startsWith("@")) color="#feca7c"
             if (/^(pub|fn|mut|=>|\+=)$/.test(part)) color="#ff879f"
             if (/^(Mut|Query|Transform|LinearVelocity|f32)$/.test(part)) color="#7fdfeb"
             if (/^(fly|dt)$/.test(part)) color=mint
-            if (/^[12]\.0$/.test(part)) {
-                rect(x-3,y-24,53,32,"#fedf83",6)
+            if (/^(?:1|20)\.0$/.test(part)) {
+                rect(x-3,y-24,part.length*14+8,32,"#fedf83",6)
                 color=ink
             }
             x+=label(part,x,y,23,color,500,"monospace")
         }
     }
     function editor(t,demo) {
-        const ready=t>=4.72
-        const changed=t>=3.98
+        const ready=t>=3.5
+        const changed=t>=2.72
         rect(48,42,834,629,"#0b1022f8",26)
         icon(78,66,32)
         label("fly.blood",120,91,24)
@@ -65,7 +150,7 @@ module.exports = ({bench, build}) => {
         label('import { loadCompiler } from "hemoglobin-engine/compiler"',80,132,21,"#85e4fd",500,"monospace")
         label('const cc = await loadCompiler()',80,161,21,"#85e4fd",500,"monospace")
         rect(76,181,773,1,"#374159")
-        const src=(changed?demo.source.replace("1.0","2.0"):demo.source).split("\n")
+        const src=(changed?demo.fastSource:demo.source).split("\n")
         for (let i=0;i<src.length;i++){
             const y=216+i*32
             label(String(i+1),107,y,18,"#73829b",500,"monospace","right")
@@ -74,11 +159,11 @@ module.exports = ({bench, build}) => {
         rect(76,566,773,1,"#2c344c")
         rect(77,588,234,57,ready?"#233e3e":mint,12)
         label(ready?"✓  Running":"Compile & run",194,625,25,ready?mint:ink,700,"Arial","center")
-        label(ready?"Same 100,000 birds":"cc.compile(source)",338,625,25,"#e0e5f3")
-        if(t>3.24 && t<5.04){
-            const p=ease((t-4.02)/.69)
+        label(ready?"20× flight speed":"cc.compile(source)",338,625,25,"#e0e5f3")
+        if(t>1.88 && t<3.84){
+            const p=ease((t-2.77)/.7)
             g.save()
-            g.translate(627-355*p,398+202*p)
+            g.translate(646-410*p,411+198*p)
             g.fillStyle="#fff";g.strokeStyle="#151a2c";g.lineWidth=2
             const cursor=new Path2D("M0 0L27 22L16 23L22 36L16 39L10 26L0 33Z")
             g.fill(cursor);g.stroke(cursor);g.restore()
@@ -142,39 +227,35 @@ module.exports = ({bench, build}) => {
             label(sub,x+wid/2,y+70,22,mint,600,"Arial","center")
         })
     }
-    let name, demo
+    let name, demo, accelerated=false
     const canvas=document.querySelector("canvas")
     window.frame=async function(f, preview=false) {
         const t=f/24
-        const next=t<19?"birds":t<25?"voxel":t<33?"voxel":t<41?"city":t<55?"colony":"birds"
-        const local=t-(t<19?0:t<33?19:t<41?33:t<55?41:55)
+        const next=t<20.5?"birds":t<33?"voxel":t<41?"city":t<56?"colony":"birds"
+        const local=t-(t<20.5?0:t<33?20.5:t<41?33:t<56?41:56)
         if(name!==next) {
             demo?.dispose()
             name=next
             demo=await (await scene(name)).createScene(canvas,{capture:true})
         }
-        if(f===210 || (preview && f===228))demo.replace(demo.source.replace("1.0","2.0"))
-        await demo.render(name==="city"?local*1.32:name==="voxel"?local*1.24:local)
+        if(name==="birds" && t>=10 && t<20.5 && !accelerated) {
+            demo.replace(demo.fastSource)
+            accelerated=true
+        }
+        await demo.render(local)
         g.drawImage(canvas,0,0)
-        if(t<4) {
-            rect(0,280,1280,440,grad)
-            float(t+.22,4.22,()=>{
-                icon(71,417,39)
-                label("BROWSER BENCHMARK",120,447,24,white,700,"monospace")
-                label("100,000 birds.",63,560,111)
-                label("Blood   /   JavaScript   /   bitECS   /   Bevy ECS",72,628,42,mint,600)
-            })
-        } else if(t<11) float(t-4,7,()=>editor(t-4,demo))
-        else if(t<19)float(t-11,8,()=>metrics(t-11))
-        else if(t<25)tag("One parent, four blades","ChildOf → GlobalTransform",394,39,local,5.7,852)
-        else if(t<33)float(t-25,8,()=>native(t-25))
-        else if(t<41) {
-            tag("10,000 simulated residents","8,280 pedestrians  +  1,720 drivers",502,67,local-.1,4.1)
-            tag("I built them one bridge.","What could go wrong?",426,67,local-4.2,3.7)
-        } else if(t<55) {
-            tag("“Just open a window.”","686 air cells  /  8 crew",378,306,local-.7,4.76,189)
-            tag("Mod loaded mid-flight","Blood → WASM  /  same air cells",392,306,local-8.78,4.88,177)
-        } else {
+        if(t<4.5) overview(t)
+        else if(t<6.5) flightLabel(t-4.5,2,false)
+        else if(t<11) float(t-6.5,4.5,()=>editor(t-6.5,demo))
+        else if(t<14.25) flightLabel(t-11,3.25,true)
+        else if(t<20.5) float(t-14.25,6.25,()=>metrics(t-14.25))
+        else if(t>=26.5 && t<33) float(t-26.5,6.5,()=>native(t-26.5))
+        else if(name==="city") {
+            tag("10,000 simulated residents","8,280 pedestrians  +  1,720 drivers",502,67,local-.1,3.35)
+            tag("Traffic cleared.","Road also cleared.",306,67,local-5.83,2.2,44)
+        } else if(name==="colony") {
+            tag("“Just open a window.”","686 air cells  /  8 crew",378,306,local-.25,3.2,189)
+        } else if (t>=56) {
             rect(0,280,1280,440,grad)
             float(local,6,()=>{
                 icon(81,425,90)
@@ -183,7 +264,7 @@ module.exports = ({bench, build}) => {
                 label("github.com/rewin123/hemoglobin-engine",84,644,29,white,500,"monospace")
             })
         }
-        for (const cut of [19,33,41,55]) {
+        for (const cut of [20.5,33,41,56]) {
             if(Math.abs(t-cut)<.125) {
                 g.save()
                 g.globalAlpha=.35*(1-Math.abs(t-cut)/.125)
