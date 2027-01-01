@@ -57,6 +57,13 @@ impl<L: Dispatch, R: SystemTask> Dispatch for Step<L, R> {
 }
 
 priv struct Definition { name: str, predecessors: Vec<str>, successors: Vec<str> }
+
+priv fn definition<T>(job: Scheduled<T>) -> Definition {
+    Definition {
+        name: job.name.clone(), predecessors: job.predecessors.clone(), successors: job.successors.clone(),
+    }
+}
+
 pub struct Schedule<L = Empty> {
     priv tasks: L
     priv systems: Vec<Definition>
@@ -70,9 +77,7 @@ pub fn Schedule.add<L: Dispatch + std.Clone, R: SystemTask + std.Clone>(
 ) -> Schedule<Step<L, R>> {
     let tasks = Step { prev: s.tasks.clone(), task: job.task.clone(), last: s.systems.len() }
     let systems = s.systems.clone()
-    systems.push(Definition {
-        name: job.name.clone(), predecessors: job.predecessors.clone(), successors: job.successors.clone(),
-    })
+    systems.push(definition(job))
     Schedule { tasks: move tasks, systems: move systems }
 }
 

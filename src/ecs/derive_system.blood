@@ -7,10 +7,11 @@ impl SystemParam for SystemContext {
 
 /// Generate f.system for World.run_system and f.scheduled() for Schedule.add.
 @deriver(hb.derive_system,
-    outputs: ["fn {T}.system", "struct {T}.Task", "impl hb.SystemTask for {T}.Task", "fn {T}.scheduled"],
+    outputs: ["fn {T}.system", "struct {T}.Task", "impl hb.SystemTask for {T}.Task", "fn {T}.scheduled",
+        "impl hb.AppTask for {T}.Task"],
     uses: [hb.SystemContext, hb.SystemParam, hb.SystemTask, hb.Scheduled, hb.scheduled,
         hb.read_pool, hb.write_pool, hb.filter_pool, hb.exclusive_access, hb.read_entities,
-        hb.watch_pool, hb.begin_observation, hb.end_observation])
+        hb.watch_pool, hb.begin_observation, hb.end_observation, hb.AppTask])
 pub trait System {}
 
 pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -72,7 +73,10 @@ pub fn derive_system(s: std.meta.Schema) -> std.meta.DerivePlan {
         name: "${sig.name}.scheduled", params: [], return_type: output,
         needs: [], overflow: .Default, body: create,
     }
-    std.meta.items(b, [wrapper, marker, task, factory])
+    let app_task = std.meta.Item.Impl { trait_def: s.uses[13], self_type: task_ty, fns: [
+        std.meta.ImplFn { name: "marker", overflow: .Default, body: value },
+    ] }
+    std.meta.items(b, [wrapper, marker, task, factory, app_task])
 }
 
 @derive(Copy)

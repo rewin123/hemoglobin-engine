@@ -1,7 +1,7 @@
 # Hemoglobin Engine для TypeScript и JavaScript
 
 Компоненты регистрируются в работающем мире по мере использования. Они хранятся
-в WebAssembly. Системы на TS и JS можно запускать по одной или через `Schedule`. Чтобы
+в WebAssembly. Системы на TS и JS можно запускать по одной, через `Schedule` или `App`. Чтобы
 добавить новый компонент, достаточно изменить код игры.
 
 ## Запуск готового пакета
@@ -11,7 +11,7 @@
 TypeScript. Декораторы, плагины компилятора и отдельный сборщик не нужны.
 
 ```sh
-npm install ./hemoglobin-engine-0.4.0.tgz
+npm install ./hemoglobin-engine-0.5.0.tgz
 ```
 
 ```ts
@@ -45,6 +45,63 @@ try {
 В Node.js 24 сохрани пример в файле `app.ts` в корне своего проекта
 и запусти `node app.ts`. Можно скопировать готовый файл из
 `node_modules/hemoglobin-engine/examples/health.ts`.
+
+## App и плагины
+
+`await App.new()` создаёт приложение вместе с миром. В `App.new(source)`
+можно передать тот же источник WASM, что и в `createWorld`. Конструктор
+`new App(world)` принимает уже созданный мир. В обоих случаях `app.close()`
+освобождает мир и его рабочие потоки.
+
+```ts
+import { App, Mut, Query, Update, component, i32, system, type Plugin } from "hemoglobin-engine"
+
+const Position = component({ x: i32 })
+const move = system(Query(Mut(Position)), rows => {
+    for (const [p] of rows) p.x++
+})
+
+function MotionPlugin(): Plugin {
+    return {
+        name: "motion",
+        build(app) {
+            app.addSystem(Update, move)
+        },
+    }
+}
+
+const app = await App.new()
+try {
+    app.add(MotionPlugin())
+    const hero = app.world.spawn(Position({ x: 0 }))
+    await app.run()
+    console.log(app.world.get(hero, Position)?.x) // 1
+} finally {
+    app.close()
+}
+```
+
+`app.add(plugin)` сразу вызывает синхронный `build(app)`. Плагин можно
+реализовать классом или обычным объектом. Для фабрики укажи постоянное
+`name`, чтобы повторные вызовы считались одним плагином. Без имени
+движок узнаёт плагин по классу или по ссылке на обычный объект.
+`app.hasPlugin(plugin)` проверяет тот же ключ. Плагин можно подключить из
+другого плагина. Если `build` завершился ошибкой, закрой приложение
+и создай новое, так как плагин уже мог изменить мир.
+
+Добавь плагины и системы до запуска. `await app.run()` выполняет один кадр.
+В своём игровом цикле вызывай `await app.update()` на каждом кадре.
+
+1. Перед первым кадром один раз выполняются `PreStartup`, `Startup`, `PostStartup`.
+2. Каждый кадр выполняются `First`, `PreUpdate`, `Update`, `PostUpdate`, `Last`.
+
+Каждая стадия использует [Schedule](#schedule). В одной стадии можно связать
+системы из разных плагинов через `before` и `after` и запускать независимые
+системы в Worker. Все зависимости проверяются до первого вызова систем.
+До завершения кадра мир занят. При сбое системы успешно завершённые стадии
+запуска сохраняются, следующий вызов повторяет незавершённую стадию запуска.
+
+[Пример с двумя плагинами](examples/app.ts) и [игровой цикл на Canvas](examples/orbits.js).
 
 ## Браузер без сборщика
 
@@ -262,6 +319,7 @@ Blood. Динамические схемы TS хранятся в отдельн
 npm ci
 npm test
 node examples/health.ts
+node examples/app.ts
 node examples/changes.ts
 node examples/schedule.js
 npm pack

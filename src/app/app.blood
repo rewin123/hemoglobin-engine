@@ -1,0 +1,109 @@
+namespace hb
+
+/// Builds immediately, with access to the same world and schedules as the caller.
+pub trait Plugin {
+    fn build(plugin: Self, mut app: App)
+}
+
+/// @derive(System) supplies a stateless marker for the registered callback.
+pub trait AppTask {
+    fn marker() -> Self
+}
+
+@derive(Copy, Eq)
+pub enum Stage { PreStartup, Startup, PostStartup, First, PreUpdate, Update, PostUpdate, Last }
+
+priv struct Phase {
+    stage: Stage
+    systems: Vec<Definition> = []
+    calls: Vec<fn(SystemContext) -> ()> = []
+    order: Vec<u64> = []
+}
+
+// The nominal key distinguishes plugin types, including different type arguments.
+// Only the key is retained. The caller owns the plugin's configuration.
+@derive(Copy)
+priv struct PluginTag<T> {}
+@derive(Copy)
+priv struct PluginEntry { handle: u64, destroy: fn(u64) -> () }
+
+/// Owns the world. Configure before the first update and defer App.close(move app).
+pub linear struct App {
+    pub world: World
+    priv plugins: Vec<PluginEntry> = []
+    priv phases: Vec<Phase>
+    priv building: bool = false
+    priv started: bool = false
+}
+
+pub fn App.new() -> App {
+    App { world: World.new(), phases: [
+        Phase { stage: .PreStartup }, Phase { stage: .Startup }, Phase { stage: .PostStartup },
+        Phase { stage: .First }, Phase { stage: .PreUpdate }, Phase { stage: .Update },
+        Phase { stage: .PostUpdate }, Phase { stage: .Last },
+    ] }
+}
+
+pub fn App.close(move app: App) {
+    let App { world, plugins, .. } = move app
+    for p in plugins { (p.destroy)(p.handle) }
+    World.close(move world)
+}
+
+pub fn App.has_plugin<P: Plugin>(app: App) -> bool {
+    for p in app.plugins {
+        if (std.hot.try_with_box<PluginTag<P>, bool>(p.handle) { _ => true }) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Install each type once, including dependencies shared by several plugins.
+pub fn App.add<P: Plugin>(mut app: App, plugin: P) requires !app.started {
+    if app.has_plugin<P>() { return }
+    app.plugins.push(PluginEntry {
+        handle: std.hot.box_new(PluginTag<P> {}),
+        destroy: { h => std.hot.box_drop<PluginTag<P>>(h) },
+    })
+    let nested = app.building
+    app.building = true
+    plugin.build(mut app)
+    app.building = nested
+}
+
+pub fn App.add_system<T: SystemTask + AppTask>(mut app: App, stage: Stage, job: Scheduled<T>)
+    requires !app.started {
+    for phase in mut app.phases {
+        if phase.stage == stage {
+            phase.systems.push(definition(job))
+            let invoke: fn(SystemContext) -> () = { ctx => AppTask.marker<T>().execute(ctx) }
+            phase.calls.push(invoke)
+            return
+        }
+    }
+}
+
+/// Validate all stages before the first startup system. Runtime function
+/// pointers stay on the owner thread. Reuse the compiled order on later ticks.
+pub fn App.update(mut app: App) fails { ScheduleError } requires !app.building {
+    if !app.started {
+        for phase in mut app.phases {
+            let (_, order) = compile_graph(phase.systems)?
+            phase.order = move order
+        }
+    }
+    for phase in app.phases {
+        if app.started && (phase.stage is .PreStartup || phase.stage is .Startup || phase.stage is .PostStartup) {
+            continue
+        }
+        for i in phase.order {
+            let invoke = phase.calls[i]
+            invoke(SystemContext { world: app.world })
+        }
+    }
+    app.started = true
+}
+
+/// The default headless runner advances one frame.
+pub fn App.run(mut app: App) fails { ScheduleError } requires !app.building {
+    app.update()?
+}

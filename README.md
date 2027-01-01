@@ -55,6 +55,7 @@ cd web
 npm ci
 npm test
 node examples/health.ts
+node examples/app.ts        # два плагина и два кадра, x = 6
 node examples/changes.ts    # добавление, замена и снятие компонента
 node examples/schedule.js   # две системы в Worker, затем вывод 85 15
 ```
@@ -69,12 +70,71 @@ node examples/schedule.js   # две системы в Worker, затем выв
 ```sh
 blood run                  # корабль подбирает маяк на пятом такте
 blood run hb.example.main  # здоровье героя растёт с 80 до 85
+blood run hb.app_example.main       # два плагина и два кадра, x = 6
 blood run hb.schedule_example.main  # две цепочки систем, x = 3, hp = 24
 blood run hb.changes_example.main   # наблюдение за Health
 ```
 
 Во [втором примере](examples/components.blood) компоненты игры `Health`, `Regen`
 и `Frozen` объявлены с `@derive(hb.Component)`. Лечение пропускает замороженных героев.
+
+## App и плагины
+
+`App` владеет миром, реестром плагинов и расписаниями стадий. При `app.add`
+движок сразу вызывает `build`. Плагин получает изменяемое приложение и может
+создавать сущности, подключать другие плагины и регистрировать системы.
+
+```blood
+@derive(Copy)
+struct MotionPlugin {}
+
+impl hb.Plugin for MotionPlugin {
+    fn build(plugin: MotionPlugin, mut app: hb.App) {
+        app.add_system(.Update, hb.movement.scheduled())
+    }
+}
+
+pub fn main() fails { hb.ScheduleError } {
+    let app = hb.App.new()
+    defer hb.App.close(move app)
+    app.add(MotionPlugin {})
+    let _ = app.world.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: 2, dy: 0 }))
+    app.run()?
+}
+```
+
+В [примере на Blood](examples/app.blood) и [версии на TypeScript](web/examples/app.ts)
+плагин игры подключает движение. В начале игры скорость увеличивается с 2 до 3.
+После первого кадра координата равна 3, после второго равна 6.
+
+| Когда | Порядок стадий |
+|---|---|
+| Один раз перед первым кадром | `PreStartup` → `Startup` → `PostStartup` |
+| Каждый кадр, включая первый | `First` → `PreUpdate` → `Update` → `PostUpdate` → `Last` |
+
+- `run()` по умолчанию выполняет один кадр. Для игрового цикла вызывай
+  `update()` на каждом кадре. Между кадрами можно менять `app.world`.
+- Зарегистрируй плагины и системы до запуска. В Blood первый экземпляр
+  каждого типа плагина определяет его настройки. Повторный `add` пропускается,
+  даже при вложенном подключении. Проверить регистрацию можно через
+  `app.has_plugin<MotionPlugin>()`.
+- Внутри стадии системы разных плагинов можно связать через `before` и `after`.
+  Все стадии проверяются до запуска первой системы. Для связи между стадиями
+  достаточно их порядка в таблице.
+- В Blood вызовы, зарегистрированные плагинами, выполняются последовательно
+  на потоке владельца мира. Blood 0.0.28 запрещает передачу сохранённых
+  указателей на функции рабочим потокам. Для параллельного запуска доступен
+  [типизированный Schedule](#параллельное-расписание) с `schedule.run(mut app.world)?`.
+  В [веб-пакете](web/README.md#app-и-плагины) каждая стадия работает через
+  `Schedule` с поддержкой Worker.
+
+В [Bevy App](https://github.com/bevyengine/bevy/blob/main/crates/bevy_app/src/app.rs)
+хранит набор [SubApp](https://github.com/bevyengine/bevy/blob/main/crates/bevy_app/src/sub_app.rs),
+функцию запуска и резервный обработчик ошибок. У каждого `SubApp` свой мир,
+реестр плагинов и выбранное расписание. В Hemoglobin пока один мир, один способ
+запуска и метод [Plugin.build](https://github.com/bevyengine/bevy/blob/main/crates/bevy_app/src/plugin.rs).
+Из [стадий Bevy](https://github.com/bevyengine/bevy/blob/main/crates/bevy_app/src/main_schedule.rs)
+взяты стадии запуска и кадра без фиксированного шага и загрузки сцен.
 
 ## Системы
 
@@ -286,6 +346,7 @@ priv fn watch(
 
 | Где | Что здесь меняем |
 |---|---|
+| [src/app](src/app/) | Приложение, плагины и порядок стадий |
 | [src/ecs](src/ecs/) | [World](src/ecs/world.blood), [Entity](src/ecs/entity.blood), [Component](src/ecs/component.blood) и [Bundle](src/ecs/bundle.blood) |
 | [src/ecs/system.blood](src/ecs/system.blood) | Запуск систем, [@derive(System)](src/ecs/derive_system.blood), параметры и [SystemQuery](src/ecs/query/system_query.blood) |
 | [src/ecs/schedule.blood](src/ecs/schedule.blood) | Расписание, [граф зависимостей](src/ecs/schedule_graph.blood) и [доступ к пулам](src/ecs/storage/schedule_access.blood) |

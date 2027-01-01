@@ -29,6 +29,13 @@ priv fn connect(mut nodes: Vec<Node>, a: u64, b: u64) {
 }
 
 priv fn build_graph(systems: Vec<Definition>) -> Vec<Node> fails { ScheduleError } {
+    let (nodes, _) = compile_graph(systems)?
+    nodes
+}
+
+// App retains the topological order for its owner-thread callbacks. The parallel
+// runner uses the same validated edges to choose ready jobs dynamically.
+priv fn compile_graph(systems: Vec<Definition>) -> (Vec<Node>, Vec<u64>) fails { ScheduleError } {
     let nodes: Vec<Node> = []
     for i in 0..systems.len() {
         if lookup(systems, systems[i].name)? != i { fail .Duplicate { name: systems[i].name.clone() } }
@@ -55,7 +62,7 @@ priv fn build_graph(systems: Vec<Definition>) -> Vec<Node> fails { ScheduleError
         n += 1
     }
     if n != nodes.len() { fail .Cycle }
-    nodes
+    (move nodes, move ready)
 }
 
 priv struct Queue {

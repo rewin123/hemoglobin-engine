@@ -12,6 +12,10 @@ export {
     entity, mut, query, system, type QueryFilter, type Rows, type System,
 } from "./system.js"
 export { Schedule } from "./schedule.js"
+export {
+    App, PreStartup, Startup, PostStartup, First, PreUpdate, Update, PostUpdate, Last,
+    type Plugin, type Stage,
+} from "./app.js"
 
 export class World {
     #storage?: Storage

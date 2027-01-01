@@ -1,0 +1,40 @@
+namespace hb.app_example
+
+@derive(Copy)
+struct MotionPlugin {}
+impl hb.Plugin for MotionPlugin {
+    fn build(plugin: MotionPlugin, mut app: hb.App) {
+        app.add_system(.Update, hb.movement.scheduled())
+    }
+}
+
+@derive(hb.System)
+priv fn launch(movers: hb.SystemQuery<hb.Mut<hb.Velocity>>) {
+    movers.each { mut v => v.dx += 1 }
+}
+
+@derive(Copy)
+struct Game { speed: i64 }
+impl hb.Plugin for Game {
+    fn build(game: Game, mut app: hb.App) {
+        app.add(MotionPlugin {})
+        let _ = app.world.spawn((hb.Position { x: 0, y: 0 }, hb.Velocity { dx: game.speed, dy: 0 }))
+        app.add_system(.Startup, launch.scheduled())
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, hb.ScheduleError } {
+    let app = hb.App.new()
+    defer hb.App.close(move app)
+    app.add(Game { speed: 2 })
+    app.run()?
+    app.update()?
+    let x = app.world.run_system(position)
+    std.sys.Stdio.write_out("x = ${x}\n")?
+}
+
+priv fn position(movers: hb.SystemQuery<hb.Position>) -> i64 {
+    let x: i64 = 0
+    movers.each { p => x = p.x }
+    x
+}

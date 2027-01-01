@@ -3,6 +3,8 @@ import type { ComponentType } from "./component.js"
 import type { World } from "./index.js"
 
 export const runSchedule = Symbol("runSchedule")
+export const prepareSchedule = Symbol("prepareSchedule")
+type Start = (job: System) => Promise<void>
 type Access = Map<ComponentType, boolean>
 
 function accesses(job: System): Access {
@@ -77,7 +79,7 @@ function pick(nodes: Plan, ready: Set<number>, running: Set<number>) {
 
 // Refill free slots on *each* completion. On failure drain all already started
 // jobs before releasing the world, without starting dependent systems.
-async function dispatch(nodes: Plan, width: number, start: (job: System) => Promise<void>) {
+async function dispatch(nodes: Plan, width: number, start: Start) {
     const waiting = nodes.map(n => n.waiting)
     const ready = new Set(waiting.flatMap((n, i) => n === 0 ? [i] : []))
     const running = new Set<number>()
@@ -125,8 +127,14 @@ export class Schedule {
         return this
     }
 
-    async run(world: World): Promise<void> {
+    // App prepares all stages before the first write and holds one world
+    // reservation across the entire frame.
+    [prepareSchedule]() {
         const plan = this.#plan ??= compile(this.#systems)
-        await world[runSchedule](start => dispatch(plan, this.#width, start))
+        return (start: Start) => dispatch(plan, this.#width, start)
+    }
+
+    async run(world: World): Promise<void> {
+        await world[runSchedule](this[prepareSchedule]())
     }
 }

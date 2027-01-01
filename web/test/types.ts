@@ -1,3 +1,4 @@
+import { App, Startup, Update, type Plugin } from "hemoglobin-engine"
 import { Schedule, bool, component, entity, f64, i32, i64, mut, query, system, type Entity, type World } from "hemoglobin-engine"
 
 const Health = component({ hp: i32 })
@@ -78,3 +79,17 @@ world.runSystem(system(
 ))
 // @ts-expect-error change filters accept component types only
 query(entity).removed(mut(Health))
+
+const app = await App.new()
+const plugin: Plugin = { build(app) { app.addSystem(Startup, tick) } }
+app.add(plugin).add({ build(app) { app.addSystem(Update, worker.after(next)).addSystem(Update, next) } })
+const active: boolean = app.hasPlugin(plugin)
+const frame: Promise<void> = app.update()
+// @ts-expect-error a plugin must implement build
+app.add(tick)
+// @ts-expect-error no asynchronous registration
+app.add({ async build() {} })
+// @ts-expect-error unknown stage
+app.addSystem("Updat", tick)
+// @ts-expect-error addSystem requires a system
+app.addSystem(Update, query(Health))

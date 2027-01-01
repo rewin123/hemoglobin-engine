@@ -1,0 +1,108 @@
+namespace hb
+
+@derive(System)
+priv fn add_speed(q: SystemQuery<Mut<Velocity>>) {
+    q.each { mut v => v.dx += 1 }
+}
+
+@derive(System)
+priv fn twice_x(q: SystemQuery<Mut<Position>>) {
+    q.each { mut p => p.x *= 2 }
+}
+
+@derive(Copy)
+priv struct Driver {}
+impl Plugin for Driver {
+    fn build(plugin: Driver, mut app: App) {
+        app.add_system(.Update, movement.scheduled())
+        app.add(Scenario { speed: 99 })
+    }
+}
+
+@derive(Copy)
+priv struct Scenario { speed: i64 }
+impl Plugin for Scenario {
+    fn build(plugin: Scenario, mut app: App) {
+        let _ = app.world.spawn((Position { x: 0, y: 0 }, Velocity { dx: plugin.speed, dy: 0 }))
+        app.add_system(.Update, twice_x.scheduled().after(movement.scheduled()))
+        app.add(Driver {})
+        app.add_system(.Startup, add_speed.scheduled())
+    }
+}
+
+priv fn total_x(q: SystemQuery<Position>) -> i64 {
+    let x: i64 = 0
+    q.each { p => x += p.x }
+    x
+}
+
+test "plugins build synchronously once per app even with nested dependencies" {
+    let app = App.new()
+    defer App.close(move app)
+    let other = App.new()
+    defer App.close(move other)
+    app.add(Scenario { speed: 2 })
+    app.add(Scenario { speed: 7 })
+    app.add(Driver {})
+    assert app.has_plugin<Scenario>()
+    assert app.has_plugin<Driver>()
+    assert !other.has_plugin<Driver>()
+    assert app.world.run_system(total_x) == 0
+    app.run()?
+    assert app.world.run_system(total_x) == 6
+    app.update()?
+    assert app.world.run_system(total_x) == 18
+    other.update()?
+    assert other.world.run_system(total_x) == 0
+}
+
+test "stages run in frame order independently of registration order" {
+    let app = App.new()
+    defer App.close(move app)
+    let e = app.world.spawn((Position { x: 1, y: 0 }, Velocity { dx: 1, dy: 0 }))
+    app.add_system(.Last, twice_x.scheduled())
+    app.add_system(.PostUpdate, movement.scheduled())
+    app.add_system(.Update, twice_x.scheduled())
+    app.add_system(.PreUpdate, movement.scheduled())
+    app.add_system(.First, twice_x.scheduled())
+    app.add_system(.PostStartup, movement.scheduled())
+    app.add_system(.Startup, twice_x.scheduled())
+    app.add_system(.PreStartup, movement.scheduled())
+    app.update()?
+    assert app.world.position(e) == .Some(Position { x: 46, y: 0 })
+    app.update()?
+    assert app.world.position(e) == .Some(Position { x: 374, y: 0 })
+}
+
+test "invalid later stage leaves startup untouched and can be completed" {
+    let app = App.new()
+    defer App.close(move app)
+    let e = app.world.spawn((Position { x: 0, y: 0 }, Velocity { dx: 1, dy: 0 }))
+    app.add_system(.Startup, movement.scheduled())
+    app.add_system(.Last, twice_x.scheduled().after(movement.scheduled()))
+    let missing = false
+    app.update() catch { ScheduleError.Missing { .. } => { missing = true }, _ => ? }
+    assert missing
+    assert app.world.position(e) == .Some(Position { x: 0, y: 0 })
+    app.add_system(.Last, movement.scheduled())
+    app.update()?
+    assert app.world.position(e) == .Some(Position { x: 4, y: 0 })
+}
+
+@derive(System)
+priv fn track_speed(q: SystemQuery<Mut<Position>, Changed<Velocity>>) {
+    q.each { mut p => p.y += 1 }
+}
+
+test "app reuses each derived system's change cursor across frames" {
+    let app = App.new()
+    defer App.close(move app)
+    let e = app.world.spawn((Position { x: 0, y: 0 }, Velocity { dx: 1, dy: 0 }))
+    app.add_system(.Update, track_speed.scheduled())
+    app.update()?
+    app.update()?
+    assert app.world.position(e) == .Some(Position { x: 0, y: 1 })
+    let _ = app.world.set_velocity(e, Velocity { dx: 2, dy: 0 })
+    app.update()?
+    assert app.world.position(e) == .Some(Position { x: 0, y: 2 })
+}
